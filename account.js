@@ -20,6 +20,23 @@
 // answers the question any call site actually needs.
 const accountState = { client: null, session: null, configured: false, entitledDocumentIds: new Set() };
 
+// MVP Step 12.1: the compact, server-side half of app.js's drift
+// mechanic -- public.agreements.clause_snapshot deliberately holds
+// only {id, checkedDate, status} per clause (see supabase/schema.sql's
+// comment on that column), not the full clauseSnapshots app.js's own
+// buildClauseSnapshot()/regenerateLibraryEntry() keep client-side
+// (title/body/gap/citations too, which a server-side drift cron has
+// no use for and shouldn't be shipping around as a bigger payload).
+// Every write to `agreements` below trims to this shape before it
+// goes over the wire.
+function compactClauseSnapshot(clauseSnapshots) {
+  return (clauseSnapshots || []).map(c => ({
+    id: c.id,
+    checkedDate: c.checkedDate || null,
+    status: c.status || null,
+  }));
+}
+
 function isEntitledFor(documentId) {
   return accountState.entitledDocumentIds.has(documentId);
 }
@@ -309,6 +326,75 @@ function renderLibrarySyncStatus() {
   el.appendChild(p);
 }
 
+// MVP Step 12.1's opt-in control: "Email me if the law behind this
+// document changes." Appears per saved document, next to where drift
+// already shows (app.js's own renderDriftBanner() sits in the same
+// '.library-entry' wrapper this is appended to) -- but unlike that
+// banner, this shows whether or not a drift exists right now, since
+// opting in is something to do before the law changes, not after. No
+// separate unsubscribe-link/token system: this already requires
+// sign-in, so "unsubscribing" is just unchecking this same box again,
+// here or from any other signed-in device.
+//
+// Only rendered for an entry this account can actually sync to the
+// cloud (isEntitledFor() -- the same gate syncEntryToCloud() already
+// applies) and whose agreements row already exists (present in
+// `optedInById`, built from a real query below) -- toggling a
+// preference on a row that was never synced would silently do
+// nothing, which is worse than not offering the control at all.
+function renderDriftAlertOptIn(entryId, optedIn) {
+  const label = document.createElement('label');
+  label.className = 'drift-alert-optin';
+  label.style.display = 'flex';
+  label.style.alignItems = 'center';
+  label.style.gap = '6px';
+  label.style.marginTop = '10px';
+  label.style.fontSize = '0.85rem';
+
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = !!optedIn;
+  checkbox.addEventListener('change', () => setDriftAlertOptIn(entryId, checkbox.checked, label));
+  label.appendChild(checkbox);
+  label.appendChild(document.createTextNode(' Email me if the law behind this document changes'));
+  return label;
+}
+
+function setDriftAlertOptIn(entryId, optedIn, label) {
+  if (!accountState.session) return;
+  accountState.client.from('agreements')
+    .update({ drift_alert_opted_in: optedIn })
+    .eq('id', entryId)
+    .eq('user_id', accountState.session.user.id)
+    .then(({ error }) => {
+      if (error) console.error('Groundtruth: could not update drift alert preference', error);
+    });
+}
+
+// Attaches renderDriftAlertOptIn() to each eligible entry's DOM node
+// after app.js's own renderLibrary() has built it (app.js tags each
+// entry wrapper with data-entry-id for exactly this -- see its own
+// comment there). A single query covers every one of this user's
+// agreements rows rather than one request per entry.
+function renderDriftAlertToggles() {
+  if (!accountState.session) return;
+  accountState.client
+    .from('agreements')
+    .select('id, drift_alert_opted_in')
+    .eq('user_id', accountState.session.user.id)
+    .then(({ data, error }) => {
+      if (error) { console.error('Groundtruth: could not load drift alert preferences', error); return; }
+      const optedInById = new Map((data || []).map(r => [r.id, r.drift_alert_opted_in]));
+      loadLibrary().forEach(entry => {
+        if (!isEntitledFor(entry.documentId)) return;
+        if (!optedInById.has(entry.id)) return;
+        const wrap = document.querySelector(`.library-entry[data-entry-id="${entry.id}"]`);
+        if (!wrap || wrap.querySelector('.drift-alert-optin')) return;
+        wrap.appendChild(renderDriftAlertOptIn(entry.id, optedInById.get(entry.id)));
+      });
+    });
+}
+
 // One-time reconciliation the moment a session appears (page load with
 // an existing session, or a fresh sign-in): local-only entries get
 // pushed up, cloud-only entries get pulled down. Entries that exist in
@@ -336,6 +422,7 @@ async function mergeOnSignIn() {
       document_id: e.documentId,
       title: e.title,
       answers: e.answers,
+      clause_snapshot: compactClauseSnapshot(e.clauseSnapshots),
       generated_at: e.generatedAt,
     })));
   }
@@ -379,6 +466,7 @@ function wrapLibraryFunctions() {
       document_id: entry.documentId,
       title: entry.title,
       answers: entry.answers,
+      clause_snapshot: compactClauseSnapshot(entry.clauseSnapshots),
       generated_at: entry.generatedAt,
     }).then(({ error }) => {
       if (!error) return;
@@ -418,6 +506,20 @@ function wrapLibraryFunctions() {
     }).then(({ error }) => { if (error) console.error('Groundtruth: audit log write failed', error); });
   }
 
+  // MVP Step 12.1: regenerateLibraryEntry() (app.js) already refreshes
+  // the local clauseSnapshots/corpusVersion to the live corpus -- this
+  // just carries that same refresh to the cloud clause_snapshot column,
+  // the same way addToLibrary's wrap above does for a document's first
+  // save, so a server-side drift check never keeps citing a baseline
+  // the person already brought current from the client.
+  const originalRegenerate = regenerateLibraryEntry;
+  regenerateLibraryEntry = function (entryId) {
+    originalRegenerate(entryId);
+    if (!accountState.session) return;
+    const entry = loadLibrary().find(e => e.id === entryId);
+    if (entry) syncEntryToCloud(entry);
+  };
+
   const originalRemove = removeFromLibrary;
   removeFromLibrary = function (entryId) {
     originalRemove(entryId);
@@ -438,6 +540,7 @@ function wrapLibraryFunctions() {
   renderLibrary = function () {
     originalRenderLibrary();
     renderLibrarySyncStatus();
+    renderDriftAlertToggles();
   };
 
   // Phase 7.5: the "share for signature" controls live on the output

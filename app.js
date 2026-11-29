@@ -590,6 +590,11 @@ function renderLibrary() {
 
       const wrap = document.createElement('div');
       wrap.className = 'library-entry';
+      // Lets account.js (which wraps this render, see its own header
+      // comment) find this entry's DOM node afterwards to attach the
+      // cloud-only drift-alert opt-in checkbox, without app.js knowing
+      // anything about Supabase.
+      wrap.dataset.entryId = entry.id;
       wrap.appendChild(row);
       const driftBanner = renderDriftBanner(entry);
       if (driftBanner) wrap.appendChild(driftBanner);

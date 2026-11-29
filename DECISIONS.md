@@ -7903,3 +7903,117 @@ failure reproduces identically with none of this step's files present.
 Left as a disclosed, pre-existing gap for a future session rather than
 silently worked around by editing corpus content outside this step's
 scope.
+## 2026-11-29 — MVP Step 12.1: drift alert email for opted-in users
+
+**What was already there, confirmed, not rebuilt:** the client-side
+half of the drift mechanic MVP_BUILD_PLAN.md's Step 12.2 asks for --
+`detectDrift()`, `renderDriftBanner()` (diff-first, via `diffWords()`/
+`renderDriftClauseDetail()`), and `regenerateLibraryEntry()`
+(re-renders from the live corpus with the same answers, pushes the old
+snapshot into `versions`, never discards it) -- already fully exists
+in `app.js` and was read end to end before writing anything. It needed
+no changes beyond one additive `data-entry-id` attribute on each
+entry's wrapper div, so `account.js` can find a specific entry's DOM
+node afterwards without `app.js` knowing anything about Supabase.
+
+**What was genuinely missing, Step 12.1's actual subject:** an email
+for opted-in users when drift is detected, so someone doesn't have to
+reopen the app to find out. The real gap was that `public.agreements`
+(schema.sql's one hand-run table) stored no per-clause snapshot at
+all, so no server-side process could tell what a signed-in user's
+saved document was generated from.
+
+Added three columns to `agreements` directly in `supabase/schema.sql`
+(not a migration -- `agreements` stays the one hand-run table per the
+Phase 7.1 convention documented at that file's own top): `clause_snapshot`
+(a COMPACT `[{id, checkedDate, status}]` snapshot -- deliberately not
+the full clauseSnapshots `app.js` keeps client-side, since a drift
+cron only needs to know THAT a clause changed, not its full wording),
+`drift_alert_opted_in`, and `last_drift_alert_hash`. A comment on the
+table documents the equivalent `alter table ... add column if not
+exists` for any already-provisioned project -- never applied against
+any live/staging project from this session.
+
+Wired `account.js` to send `clause_snapshot` alongside `answers` at
+every existing `agreements` upsert site (the first-save path in
+`wrapLibraryFunctions`'s wrap of `addToLibrary`, and `mergeOnSignIn`'s
+local-to-cloud push), via a small `compactClauseSnapshot()` trim. Also
+wrapped `regenerateLibraryEntry()` (previously NOT wrapped at all --
+a one-click regenerate updated the local snapshot but never resynced
+it to the cloud, which would have left a server-side drift check
+citing a baseline the person already brought current from the
+client) to push the refreshed snapshot up the same way.
+
+Added the opt-in control itself ("Email me if the law behind this
+document changes") as a per-document checkbox, rendered by
+`renderDriftAlertToggles()`/`renderDriftAlertOptIn()` in `account.js`
+and attached to each eligible entry's wrapper via that new
+`data-entry-id`. Shown whenever a document's `agreements` row exists
+(a single batched query, not one request per entry) -- not only when
+drift currently exists, since opting in is something to do before a
+change happens. No separate unsubscribe-link/token system: since this
+already requires sign-in, unchecking the same box is the unsubscribe.
+
+New edge function `supabase/functions/send-drift-alerts/index.ts`,
+modeled closely on `send-review-requests/index.ts`'s own structure and
+secrets discipline (`RESEND_API_KEY`/`RESEND_FROM_ADDRESS`/
+`OWNER_REPLY_TO_EMAIL`/`OWNER_MAILING_ADDRESS` reused by the same
+names, not duplicated under new ones; a new `DRIFT_ALERT_CRON_SECRET`
+since it's a separately revocable schedule). It compares each
+opted-in agreement's `clause_snapshot` against the same live
+launch-set clause bundle `release-document` already renders from
+(`../release-document/data/launch_set_clauses.json`, a cross-function
+relative import -- this project's own established convention, same as
+`release-document` importing `../_shared/document_engine.mjs`), via a
+new pure, dependency-free module, `supabase/functions/_shared/
+drift_detection.mjs` (`computeClauseDrift()`/`driftHash()`/
+`hashString()`), following `document_engine.mjs`'s own "plain ESM,
+zero Deno/Node/DOM API" discipline specifically so a Node test could
+import and exercise the real logic rather than a reimplementation of
+it. Dedup is on a hash of the drift itself, stored back as
+`last_drift_alert_hash`: an unchanged, already-alerted drift is never
+re-sent, but a later, different change still gets its own email. The
+email states only the document title and which clause(s) changed,
+and points to the account page -- it never tells anyone to update
+anything, the same "inform, never advise" discipline as the rest of
+this project. Not invoked from this sandbox, for the same egress-
+policy reason as every other edge function here; its own header
+comment says so.
+
+`tests/drift/drift_hash.js` (new, 15/15 passing) is the real,
+executable proof for `drift_detection.mjs`'s logic: an unchanged
+bundle produces no drift, a changed one detects exactly the clause
+that changed (both its old and new `checkedDate`/`status`), a clause
+missing from the live bundle is reported `removed: true`, the hash is
+stable across repeated runs of the identical drift (so a repeat of an
+already-alerted change would not be re-sent), and a further, different
+change afterward produces a different hash (so it would be).
+
+Ran `lint/advisory_phrases.json`'s/`enforcement_phrases.json`'s banned
+lists by hand against every new/changed file (`copy_lint.py` itself
+doesn't scan `supabase/`); one hit, a comment in the edge function's
+own header describing what the email does *not* say, quoting the
+banned phrase as a negative example -- reworded rather than kept, even
+though it was never user-facing copy.
+
+Added `OWNER_TODO.md` item 16 (the new function's five secrets --
+four reused, one new cron secret -- and the cron setup) and a note in
+`supabase/schema.sql` for any already-provisioned project, matching
+item 7's existing format for `send-review-requests`.
+
+**Verification:** `python3 tools/validate_corpus.py`,
+`python3 lint/copy_lint.py`, `node tools/regression.js` (same
+pre-existing, unrelated category-balance failure as before this
+change -- spread 93..95 across the 8 core categories -- confirmed
+present on a clean checkout before touching anything, untouched by
+this change, which added no corpus data), `node tests/wizard/
+wizard_unit.js` (22/22), `node tests/library/versioning.js` (all 23
+existing drift/regenerate/restore checks, unchanged),
+`node tests/library/consistency.js` (9/9),
+`node tests/error_reporting/error_reporting.js` (16/16, exercises
+`account.js`'s init path), `node tests/share/sign_page.js` (14/14),
+and the new `node tests/drift/drift_hash.js` (15/15) all pass.
+`node --check app.js` and `node --check account.js` both pass. No
+`deno` binary in this sandbox to typecheck the new edge function
+itself, so it was reviewed by hand against `send-review-requests`'
+already-proven shape instead, exactly as its own header comment says.

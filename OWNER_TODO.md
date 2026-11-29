@@ -677,3 +677,35 @@ Three things only you can do:
    once a day (Supabase dashboard -> Edge Functions -> Cron, or any
    external scheduler), the same way item 7 describes for
    `send-review-requests`. A run with nothing due is a harmless no-op.
+## 18. Drift alert email: a fifth secret and a schedule, all dashboard-only
+
+The `send-drift-alerts` edge function (MVP Step 12.1) emails a user
+once, factually, when a clause a document of theirs used has changed
+in the live corpus -- only for the documents where they checked
+"Email me if the law behind this document changes" (My Documents /
+Account). It is written and deployed but, like `send-review-requests`
+(item 7 above), **refuses to send anything** until its required
+secrets exist (**Supabase dashboard → this project → Edge Functions →
+send-drift-alerts → Secrets**, or `create_edge_function_secret`):
+
+| Secret | What it's for |
+| --- | --- |
+| `RESEND_API_KEY` | Same Resend key `send-review-requests` already uses -- reused, not duplicated under a new name. |
+| `RESEND_FROM_ADDRESS` | Same verified "from" address as `send-review-requests`. |
+| `OWNER_REPLY_TO_EMAIL` | Same reply-to address as `send-review-requests`. |
+| `OWNER_MAILING_ADDRESS` | **Required by federal law** (CAN-SPAM, 15 U.S.C. § 7704), same as `send-review-requests` -- this function will not send a single email without it either. |
+| `DRIFT_ALERT_CRON_SECRET` | A random string you make up, separate from `REVIEW_EMAIL_CRON_SECRET` so this schedule can be revoked on its own. Whatever triggers this function must send it back as the `X-Cron-Secret` request header. |
+
+Once all five exist, point a scheduler at this function's URL the same
+way as item 7 above -- **Supabase dashboard → this project → Edge
+Functions → Cron** (or any external scheduler), with header
+`X-Cron-Secret: <the same value as DRIFT_ALERT_CRON_SECRET>`. Daily is
+plenty; a run that finds no opted-in agreement with real drift is a
+harmless no-op.
+
+Also needs the two new `public.agreements` columns this depends on
+(`clause_snapshot`, `drift_alert_opted_in`, `last_drift_alert_hash` --
+see `supabase/schema.sql`'s own comment) added by hand to any project
+that ran that file before 2026-11-29, the same as any other
+`schema.sql` change -- this session never applies schema changes
+against a live project itself.
