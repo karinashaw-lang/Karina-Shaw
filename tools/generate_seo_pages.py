@@ -301,6 +301,16 @@ def schema_script_json(schema):
     return json.dumps(schema, sort_keys=True).replace('<', '\\u003c')
 
 
+# Step 19A.1: render_document_page() and render_question_page() had
+# drifted into two slightly different wordings of the same "this is
+# informing, not advising" notice. One canonical sentence, used by
+# both, so a future edit to one can't quietly stop matching the other
+# (tests/lint/test_disclaimer_consistency.js checks this file's two
+# actual call sites, not just this constant, so a stray literal
+# re-typed inline would still be caught).
+SEO_PAGE_DISCLAIMER = "This page describes what the document's sourced clauses say — it isn't legal advice about any particular situation."
+
+
 def page_shell(title, description, url, schema, body_html, noindex=False):
     robots_tag = '<meta name="robots" content="noindex">\n' if noindex else ''
     return (
@@ -363,7 +373,7 @@ def render_document_page(doc, clauses_by_id, all_docs, base_url, noindex=False):
 <ul>{field_items}</ul>
 <h2>Related documents</h2>
 <ul>{related_items}</ul>
-<p>This page describes what the document's sourced clauses say — it isn't legal advice about any particular situation.</p>
+<p>{SEO_PAGE_DISCLAIMER}</p>
 <p><a href="{esc(page_url(base_url, ''))}">Build this document with Groundtruth</a></p>"""
 
     return {
@@ -406,7 +416,7 @@ def render_question_page(query_entry, doc, clauses_by_id, base_url, noindex=Fals
 <ul>{clause_items}</ul>
 <h2>Sources cited</h2>
 <ul>{cite_items}</ul>
-<p>This describes what the sourced clauses say — it isn't legal advice about your situation.</p>
+<p>{SEO_PAGE_DISCLAIMER}</p>
 <p><a href="{esc(page_url(base_url, f"documents/{doc['id']}.html"))}">See the full {esc(doc['title'])}</a></p>"""
 
     return {

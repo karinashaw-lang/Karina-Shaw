@@ -1367,6 +1367,14 @@ function classifyDocumentJurisdiction(doc) {
   return hasOther ? 'OTHER' : 'NONE';
 }
 
+// Step 19A.1: the one canonical string for the wizard's field-entry
+// screen. methodology.html quotes this verbatim ("Every wizard screen
+// states outright: ...") as a factual claim about the real product, so
+// this constant -- not a copy of the sentence re-typed in two places --
+// is what keeps that claim true. tests/lint/test_disclaimer_consistency.js
+// fails CI if the two ever drift apart again.
+const WIZARD_FIELDS_DISCLAIMER = 'nothing here is legal advice, just fields the document needs.';
+
 const JURISDICTION_LABEL = {
   CA: 'California',
   FED: 'Federal',
@@ -2294,7 +2302,7 @@ function renderWizardStep() {
 function renderWizard(resumeStep) {
   document.getElementById('wizard-title').textContent = state.document.title;
   document.getElementById('wizard-lede').textContent =
-    "Fill in a few details — nothing here is legal advice, just fields the document needs.";
+    `Fill in a few details — ${WIZARD_FIELDS_DISCLAIMER}`;
 
   const jKey = state.jurisdictionByDoc.get(state.document.id);
   const noticeEl = document.getElementById('wizard-jurisdiction');

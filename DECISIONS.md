@@ -7550,3 +7550,94 @@ documents / 6630 clauses, 4993 authority / 1637 drafting, 11698
 citations). Golden fixture regenerated
 (`node tests/golden/golden.js --update`) and re-checked in check mode;
 both pass.
+
+## 2026-11-29 — MVP_BUILD_PLAN.md Step 19A.1: full-site copy lint sweep + canonical disclaimer
+
+Widened `lint/copy_lint.py`'s `SCAN_FILES` from 6 files to 11
+(`methodology.html`, `changelog.html`,
+`supabase/functions/send-review-requests/index.ts`,
+`tools/generate_seo_pages.py`, `tools/generate_verify_pages.py` added,
+each with a written reason in the script's own docstring, same
+discipline as the pre-existing privacy/terms/storage-notice exclusion).
+Full inventory of what's scanned and what's deliberately excluded (and
+why) is in `review/COPY_LINT_SWEEP.md`.
+
+**Global Rule 13 judgment call — the banned-word list.** Step 19A point
+1(c) enumerates literal words: "review," "recommend," "protect your
+rights," "legal advice," "attorney," "we suggest," "you should." Added
+"protect your rights" to `lint/advisory_phrases.json` (clean, specific,
+no false-positive risk). Deliberately did **not** add the other three
+bare words ("review," "recommend," "attorney") or the bare phrase "legal
+advice":
+- "legal advice" as a bare substring would fail CI on the *disclaimer
+  itself* — "nothing here is legal advice" / "it isn't legal advice" is
+  exactly the sentence this task requires every instance to say. A
+  dumb substring scanner can't tell an assertion from a denial; banning
+  this phrase would be self-defeating, not protective.
+- "attorney" as a bare substring collides with `app.js`'s legitimate,
+  disclosed `attorneyReview` referral feature (a referral link to an
+  attorney partner, not Groundtruth practicing law).
+- "review" as a bare substring hit 40+ places on the first try,
+  including an actual wizard step heading ("Review your answers") and
+  the review-request-email feature's own name — all neutral product
+  vocabulary, zero of it advisory.
+- "recommend" as a bare substring hit unrelated engineering comments in
+  `tools/generate_seo_pages.py` about staged-rollout *publishing*, not
+  legal advice. The operative directive phrase ("we recommend") was
+  already banned before this task.
+
+Most conservative option available that doesn't (a) make the build
+permanently red on words the product legitimately uses, or (b) ban the
+exact words the mandatory disclaimer must contain: add the one clean
+phrase, leave the four bare words out, write down why. Full reasoning
+in `review/COPY_LINT_SWEEP.md` section 2.
+
+**Canonical disclaimer.** Grepped the repo for every "not legal advice"
+/ "self-help" / "not a substitute for" rendering. Found two real,
+divergent wordings of the *same* notice and canonicalized each to one
+shared constant, with a new CI test
+(`tests/lint/test_disclaimer_consistency.js`, wired into `ci.yml`
+alongside the other `node tests/tools/*` checks) that fails the build if
+they drift apart again:
+- `tools/generate_seo_pages.py`: `render_document_page()` and
+  `render_question_page()` had two different sentences for the same
+  "describes sourced clauses, isn't legal advice" notice. Canonicalized
+  to the fuller wording as `SEO_PAGE_DISCLAIMER`, one constant, both call
+  sites. Regenerated `build/seo/` confirms both page types now match.
+- `app.js` / `methodology.html`: the wizard's field-entry lede
+  ("nothing here is legal advice, just fields the document needs.") was
+  a plain string literal, separately re-typed verbatim as a factual
+  quote in `methodology.html` ("Every wizard screen states outright:
+  ..."). Extracted to `app.js`'s `WIZARD_FIELDS_DISCLAIMER` constant so
+  the quote has one real source instead of two hand-typed copies that
+  could silently diverge.
+
+**Did NOT canonicalize** (and did not silently rewrite) three further
+notices that use similar language for genuinely different, narrower
+claims — `trust.html` (what a verification tier does/doesn't claim),
+`terms.html` (the ToS's own full "what Groundtruth is" statement, the
+most complete version in the repo), and `methodology.html` item 8
+(explanatory prose about the review methodology, not a standalone
+notice). Forcing these into one literal string would make at least one
+of them say something less accurate than it does today. Flagged in
+`review/COPY_LINT_SWEEP.md` as an open question for the product owner:
+whether a single site-wide canonical sentence is actually wanted at the
+cost of that precision, versus the current "one full ToS statement,
+narrower purpose-scoped notices elsewhere" structure.
+
+**Did NOT fabricate a new placement.** Step 19A point 1(b) calls for the
+disclaimer to appear "everywhere a document is previewed, bought, or
+exported." Checked `index.html`'s output/preview screen, the signature
+section, and every checkout/export code path — none of them currently
+render *any* version of the notice today. Authoring new disclaimer copy
+for those placements is outside this task's "reorganize/canonicalize
+existing wording only, never fabricate" mandate; flagged in
+`review/COPY_LINT_SWEEP.md` section 4 as genuinely undone, for a
+dedicated future step.
+
+**Verification:** `python3 lint/copy_lint.py` clean against the widened
+11-file scan. `python3 tests/lint/test_copy_lint.py -v` 12/12.
+`node tests/lint/test_disclaimer_consistency.js` 9/9 (manually verified
+it fails on injected drift before relying on it). Full gate list
+(`validate_corpus.py`, `regression.js`, `golden.js`, `axe_check.js`,
+etc.) re-run clean after these changes.
