@@ -1,0 +1,42 @@
+{
+  "form": "SC-100",
+  "title": "Plaintiff's Claim and ORDER to Go to Small Claims Court",
+  "issuingBody": "Judicial Council of California",
+  "statutoryBasis": "Cal. Code Civ. Proc. §§ 116.110 et seq., 116.220(c), 116.340(g)",
+  "sourceUrl": "https://courts.ca.gov/sites/default/files/courts/default/2024-11/sc100.pdf",
+  "sourcePage": "https://courts.ca.gov/forms-rules/forms (Judicial Council forms search, form number SC-100)",
+  "fetchMethod": "Direct HTTPS fetch of the PDF URL (courts.ca.gov hosts its own forms and was directly reachable from this sandbox; no mirror or cache used).",
+  "checkDate": "2026-11-29",
+  "formRevision": "Rev. January 1, 2026, Mandatory Form",
+  "formRevisionSource": "Printed on every page footer of the fetched PDF itself (e.g. page 2: \"Rev. January 1, 2026\" above \"Plaintiff's Claim and ORDER to Go to Small Claims Court\" / \"SC-100, Page 2 of 6\").",
+  "pdfMetadata": {
+    "title": "SC-100 Plaintiff’s Claim and ORDER to Go to Small Claims Court",
+    "author": "Judicial Council of California",
+    "creationDate": "2025-10-23T18:00:02Z",
+    "modDate": "2025-11-10T22:46:10Z",
+    "pages": 6
+  },
+  "httpResponseHeaders": {
+    "content-type": "application/pdf",
+    "last-modified": "Wed, 31 Dec 2025 23:40:37 GMT",
+    "etag": "\"6955b475-47fa0\""
+  },
+  "files": {
+    "sc100_official.pdf": {
+      "description": "Byte-for-byte copy of the PDF as fetched from sourceUrl on checkDate. Untouched -- this is the provenance copy, kept for hash verification against any future re-fetch. Not loadable by pdf-lib directly (see decryptionNote).",
+      "sha256": "ef3421b14ebf64dbf884566ff659b39776035ec5b6e6500be0af91e3cc15533c",
+      "sizeBytes": 294816
+    },
+    "sc100_reference.pdf": {
+      "description": "Same form, same AcroForm field names/values/layout, with the owner-password encryption removed so pdf-lib (this project's existing PDF library, per supabase/functions/release-document/index.ts) can actually parse it. This is the file the fill tool and the golden-parity test load. No field was added, renamed, or removed -- see decryptionNote for why this step exists and how it was verified to change nothing else.",
+      "sha256": "c75707161b253f278e626ec033ff62021ac60ac1556fa4e74d72c4723df43e6b",
+      "sizeBytes": 316010
+    }
+  },
+  "decryptionNote": "The official PDF is an Adobe LiveCycle XFA form (pdfinfo: 'Form: XFA') saved with owner-password AES encryption (print:yes copy:no change:no) -- real properties of courts.ca.gov's own fillable release, not an artifact of how it was fetched. pdf-lib 1.x (this project's existing PDF library) cannot parse it: PDFDocument.load(bytes, {ignoreEncryption:true}) throws 'Expected instance of PDFDict, but got instance of undefined' while walking the xref table, because ignoreEncryption only suppresses pdf-lib's own encryption error -- it does not decrypt the AES-encrypted cross-reference/object streams pdf-lib needs to even enumerate the file's objects, so parsing fails outright. This was verified directly against the real file in this sandbox (pdf-lib@1.17.1, Node), not assumed. sc100_reference.pdf is the same PDF with that encryption removed, using pypdf 7.2.0 (Python; decrypt('') + PdfWriter().append()) as a one-time, offline data-preparation step -- the same role tools/*.py already plays for other corpus data, not a new runtime dependency: the production fill path (tools/fill_sc100.js and _shared/sc100_form.mjs) uses pdf-lib only, exactly as release-document/index.ts already does. Verified unchanged by this step: page count (6, both files), page size/layout, all visible text (pdftotext on both matches), the full AcroForm field list and every field's name/type/tooltip (pypdf get_fields() on both lists identically), and the printed form revision line. pdf-lib itself (once it can load the file at all) independently confirms the field list via getForm().getFields() -- that cross-check is exactly what tests/pdf/sc100_golden_parity.js runs.",
+  "scope": "SC-100 only (the one form MVP_BUILD_PLAN.md STEP 15.2 scopes this work to). SC-100A (additional parties) and SC-100-INFO are separate Judicial Council forms, not covered here.",
+  "notes": [
+    "Fee amounts for filing SC-100 are explicitly out of scope for this work (MVP_BUILD_PLAN.md STEP 15.1's job, done separately) and are not referenced anywhere in sc100_form.mjs.",
+    "This file's checkDate should be refreshed (re-fetch sourceUrl, re-run the decryption step, re-run tests/pdf/sc100_golden_parity.js) whenever the Judicial Council revises SC-100 -- the printed 'Rev.' line is the signal to watch for, the same way every other sourced fact in this corpus carries a checkedDate that validate_corpus.py enforces is not stale."
+  ]
+}

@@ -930,6 +930,29 @@ git commit -m "Corpus snapshot for v1"
 git tag -a v1 -m "v1"
 ```
 
+## fill_sc100.js (MVP_BUILD_PLAN.md STEP 15.2-15.4)
+
+Fills California's official SC-100 (Plaintiff's Claim and ORDER to Go
+to Small Claims Court) with a `small_claims_info_sheet` agreement's
+answers, through pdf-lib (the same PDF library
+`supabase/functions/release-document/index.ts` already uses). The one
+form STEP 15.2 scopes this to -- not a framework for arbitrary forms.
+
+```
+node tools/fill_sc100.js --out /tmp/filled.pdf [--answers answers.json]
+```
+
+The real field map and the honest "what's filled vs. left blank, and
+why" accounting live in `supabase/functions/_shared/sc100_form.mjs`
+(pure data/logic, no pdf-lib import, so it runs the same way under
+Node or Deno). The reference PDF it loads, `forms/SC-100/
+sc100_reference.pdf`, and its provenance are in `forms/` (see
+`forms/README.md`). Tests: `tests/pdf/sc100_golden_parity.js` (the
+field map pinned against the real reference PDF's own field list) and
+`tests/pdf/sc100_fill_and_read_back.js` (fill, then re-read the result
+back out and confirm it matches). `tools/validate_corpus.py` checks
+every `forms/*/SOURCE.json`'s check date and file hashes on every run.
+
 ## Branch and commit discipline (CA Wedge Plan Step 4)
 
 Global Rule 12: "Agent work goes on child branches or worktrees and is
