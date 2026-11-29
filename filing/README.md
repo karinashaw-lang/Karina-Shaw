@@ -112,3 +112,79 @@ entry; tests in `tests/filing/next_steps.js` (the feature, end to end,
 including both export extraction and the `.ics` file's own content)
 and `tests/validate_corpus/test_filing_next_steps.py` (the
 `validate_corpus.py` checks, in isolation).
+
+## filing_sheets.json (MVP_BUILD_PLAN.md Step 15.1)
+
+A second, separate file -- not an extension of `next_steps.json` above.
+`next_steps.json` is reminder/deadline-shaped: a sparse list of future
+*steps*, each optionally tied to a computed due-date `reminder` keyed
+off a date the document's own `fields` collect. A filing sheet isn't a
+future step at all; it's a fixed set of present-tense facts about the
+filing a document (or the process it's part of) actually goes through
+*right now* -- the filing office or portal, the fee, accepted payment
+methods, processing time, and what the filer gets back. Forcing those
+five fields into `next_steps.json`'s `{id, title, body, reminder?}`
+step shape would have meant either faking a `reminder` that isn't a
+reminder, or losing the per-field citation/checked-date granularity the
+plan asks for ("Every fee/address/URL/timeline is corpus data with
+citation, sourceClass, check date"), since `next_steps.json` sources a
+whole step at once, not each individual fact inside it.
+
+Keyed by document id, sparse the same way: only a document that is
+*actually filed with a government office* gets an entry (see
+`LAUNCH_SET_PROPOSAL.md`'s wedge cluster for the clearest examples --
+`llc_articles_of_organization`, `statement_of_information`). A will, an
+NDA, an employee handbook -- nothing that stays in the signer's own
+file cabinet -- gets one. Each entry:
+```json
+{
+  "<doc_id>": {
+    "id": "...", "title": "...", "state": "CA",
+    "filingOffice": { "body": "...", "confirmed": true, "checkedDate": "YYYY-MM-DD", "citations": [{"case": "...", "cite": "...", "url": "...", "quote": "...", "sourceClass": "...", "state": "CA"}] },
+    "fee": { ... same shape ... },
+    "paymentMethods": { ... },
+    "processingTime": { ... },
+    "whatYouGetBack": { ... }
+  }
+}
+```
+All five fields are required on every entry, but `confirmed` lets a
+field be honest about a fact this corpus couldn't verify (a county
+fee that genuinely has no single statewide figure, for example)
+without inventing one: `confirmed: false` drops the citation/
+checked-date requirement, but `body` still has to say why in words,
+not go silently missing. `confirmed: true` is the normal case and
+enforces exactly the plan's own CI line -- "CI fails the build if any
+fee/URL lacks a corpus source + current check date" -- the same way
+`validate_corpus.py` already enforces it for every clause and for
+`next_steps.json` above.
+
+**Display**: "Free in preview; appendix in paid export." The free half
+is `app.js`'s `renderFilingSheet()`, right next to `renderNextSteps()`
+on the same free, pre-purchase output screen. The paid-export half is
+new: unlike `nextSteps` (which `document_engine.mjs`'s own
+`buildDocumentContent()` deliberately leaves empty server-side, since
+it needs live wizard answers the server doesn't have), a filing sheet
+needs nothing but the document id, so it's a real lookup on both
+sides -- `document_engine.mjs`'s `filingSheetFor()`, threaded through
+`buildDocumentContent()`/`buildPlainText()` there and reused by
+`release-document`'s own PDF/DOCX renderers, from a
+`launch_set_filing_sheets.json` bundle `tools/build_release_bundle.py`
+now produces the same way it already bundles documents/clauses/levels.
+
+**Pilot scope**: all 17 launch-set documents that are genuinely filed
+with a government office this pass found -- the Secretary of State
+formation/dissolution/statement filings, the EIN application, several
+Superior Court petitions, and the Fictitious Business Name Statement
+(whose own fee/payment-methods/processing-time are honestly
+`confirmed: false`, since they're set per county, not statewide).
+Several more petition-information-sheet documents (grandparent
+visitation, paternity) are included with a conditional fee (it depends
+on whether a family-law case is already open) rather than a single
+invented number. Documents this pass deliberately left out, and why,
+are in `MVP_BUILD_PLAN.md`'s own Step 15.1 commit notes -- in short,
+anything that only ever leaves the signer's own hands (a will, an NDA,
+an internal policy), and a short list of genuinely close calls (an IRS
+tax election, a required-but-not-fee-bearing state labor notice, a
+vital-records declaration) this pass couldn't verify within reasonable
+effort and so left out rather than guessed at.
