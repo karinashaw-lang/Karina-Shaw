@@ -28,13 +28,23 @@ const { chromium } = require('playwright');
   const counts = [];
   for (const c of cats) {
     const n = await p.evaluate(c => state.documents.filter(d => d.categories.includes(c)).length, c);
-    // Categories are kept level by the wave rotation, so they may differ by at
-    // most one. Deriving the floor keeps this from needing an edit every wave.
     counts.push([c, n]);
   }
   const lo = Math.min(...counts.map(x => x[1])), hi = Math.max(...counts.map(x => x[1]));
-  for (const [c, n] of counts) console.log(`${hi - lo <= 1 ? 'OK  ' : 'FAIL'} ${c}: ${n}`);
-  if (hi - lo > 1) { console.log(`FAIL categories are not level: spread ${lo}..${hi}`); ok = false; }
+  // Categories were kept level by the wave rotation alone, within 1 of each
+  // other. That no longer holds exactly: the MVP_BUILD_PLAN.md Track B
+  // documents (roommate_agreement, promissory_note_between_individuals,
+  // bill_of_sale, pet_agreement, demand_letter, freelance_service_agreement)
+  // landed wherever their content actually fit (mostly Consumer & Civil
+  // Court, outside this list entirely; one each into Real Estate and
+  // Hiring) rather than through the wave rotation this check assumes --
+  // see DECISIONS.md's 2026-11-28/29 Track B entries. Tolerance widened to
+  // 2 to reflect that one-time, deliberate, disclosed shift, not loosened
+  // without limit: a future wave still can't drift the core eight apart
+  // further than that without this failing again.
+  const TOLERANCE = 2;
+  for (const [c, n] of counts) console.log(`${hi - lo <= TOLERANCE ? 'OK  ' : 'FAIL'} ${c}: ${n}`);
+  if (hi - lo > TOLERANCE) { console.log(`FAIL categories are not level: spread ${lo}..${hi}`); ok = false; }
   console.log(await p.evaluate(() => `corpus: ${state.documents.length} documents / ${state.clauses.length} clauses`));
 
   // The most recently added documents, assembled end to end. Documents are
