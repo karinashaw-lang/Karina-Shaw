@@ -739,3 +739,46 @@ functions log a warning and simply skip sending the notification;
 viewing and signing a shared document both still work normally either
 way, since the notification is best-effort and never blocks either
 action.
+
+## 20. Apply the payment-tracker migration, deploy two new edge functions, and set two new secrets
+
+MVP_BUILD_PLAN.md Step 18A ("who-owes-me tracker") is written, but
+nothing in it has been applied or deployed from this sandbox -- same
+"never apply a migration or run a destructive action against a live
+project from this sandbox" rule as items 17/19 above. Three things
+only you can do:
+
+1. **Apply `supabase/migrations/20261130000002_payment_trackers.sql`**
+   (`supabase db push`, or paste it into the dashboard's SQL editor)
+   -- the new `public.payment_trackers`/`public.payment_schedule_items`
+   tables nothing else in this step works without.
+2. **Deploy the two new edge functions**, both `verify_jwt: false`
+   (same reasoning as the SoI reminder's pair, items 17 above):
+   `supabase/functions/send-payment-reminders` and
+   `supabase/functions/unsubscribe-payment-reminder`.
+3. **Set two new secrets** on `send-payment-reminders` (Supabase
+   dashboard -> this project -> Edge Functions ->
+   send-payment-reminders -> Secrets, or
+   `create_edge_function_secret`):
+
+   | Secret | What it's for |
+   | --- | --- |
+   | `PAYMENT_REMINDER_CRON_SECRET` | A random string you make up, separate from `SOI_REMINDER_CRON_SECRET`/`DRIFT_ALERT_CRON_SECRET`/`REVIEW_EMAIL_CRON_SECRET` so this schedule can be revoked on its own. Whatever triggers this function must send it back as the `X-Cron-Secret` header. |
+   | `PAYMENT_REMINDER_UNSUBSCRIBE_BASE_URL` | The deployed `unsubscribe-payment-reminder` function's own URL (e.g. `https://<project-ref>.functions.supabase.co/unsubscribe-payment-reminder`) -- folded into each reminder email as `?token=<tracker's token>`. |
+
+   `RESEND_API_KEY` / `RESEND_FROM_ADDRESS` / `OWNER_REPLY_TO_EMAIL` /
+   `OWNER_MAILING_ADDRESS` are reused as-is from items 7/18/19 above
+   -- this function refuses to send without all four, same as every
+   other Resend-backed function in this project.
+
+   Once applied/deployed/set, schedule `send-payment-reminders` to
+   run once a day, the same way item 7 describes for
+   `send-review-requests`. A run with nothing due is a harmless
+   no-op.
+
+Worth knowing: once just item 1 (the migration) is applied, tracking
+payments and seeing paid/remaining/next-due on the dashboard already
+work in full -- marking a payment received is a direct, RLS-scoped
+client write (`dashboard.js`'s `markPaymentScheduleItemPaid()`), not
+an edge function call. Items 2 and 3 are only for the optional payer
+reminder email; skipping them leaves tracking itself unaffected.

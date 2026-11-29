@@ -252,12 +252,201 @@ function renderUpcomingDeadlines(container) {
     });
 }
 
+// ---------- "Who owes me": MVP_BUILD_PLAN.md Step 18A ----------
+// Self-contained on purpose (own heading, own data fetch, own inline
+// helpers, no shared state with renderDashboardDocuments()/
+// renderUpcomingDeadlines() above beyond the same container element)
+// -- this screen is expected to be merged alongside two other glue
+// features (Step 18B's expiry radar, Step 18C's roommate hub) also
+// touching this file, so every function below is named specifically
+// for this one feature (`...WhoOwesMe...`/`...PaymentSchedule...`),
+// never a generic name (`renderGlueSection`, `markPaid`) a sibling
+// feature's own equally generic name could collide with.
+//
+// Needs a signed-in cloud account, same as "Upcoming deadlines"
+// above: a payment schedule only exists in Supabase
+// (payment_trackers/payment_schedule_items,
+// supabase/migrations/20261130000002_payment_trackers.sql), never in
+// the local-only library. Nothing here parses repaymentTerms/
+// paymentSchedule prose or infers anything about missed payments --
+// see that migration's header and DECISIONS.md.
+//
+// paid/remaining/next-due/completed math is a small inline copy of
+// supabase/functions/_shared/payment_tracker.mjs's summarizeSchedule()
+// -- same "the client keeps its own small duplicate; the shared .mjs
+// (reused by send-payment-reminders, proven by
+// tests/payments/payment_tracker.js) is the one authoritative copy"
+// discipline this file's "Upcoming deadlines" section already follows
+// for previewSoiInitialDueDate(), and account.js's
+// renderPaymentTrackerOptIn() follows for the seeding math.
+function summarizeWhoOwesMeSchedule(items) {
+  const sorted = [...items].sort((a, b) => a.installment_number - b.installment_number);
+  const paid = sorted.filter(i => i.paid);
+  const remaining = sorted.filter(i => !i.paid);
+  const next = remaining.length
+    ? remaining.reduce((soonest, i) => (new Date(i.due_date) < new Date(soonest.due_date) ? i : soonest))
+    : null;
+  return {
+    totalCount: sorted.length,
+    paidCount: paid.length,
+    remainingCount: remaining.length,
+    nextDue: next,
+    completed: sorted.length > 0 && remaining.length === 0,
+  };
+}
+
+function formatWhoOwesMeCents(cents) {
+  return `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+const WHO_OWES_ME_DOCUMENT_LABELS = {
+  promissory_note_between_individuals: 'Promissory note',
+  freelance_service_agreement: 'Freelance service agreement',
+};
+
+// The one mutation this feature needs ("the payee marks payments
+// received," Step 18A.2) -- a direct, RLS-scoped Supabase update from
+// the client, no edge function, same "account.js-style mutation"
+// pattern renderSessionManagement()'s own sign-out-other-devices call
+// uses above. Marking paid is one-way (see the migration's own check
+// constraint) -- there is no unmark control.
+async function markPaymentScheduleItemPaid(itemId) {
+  return accountState.client
+    .from('payment_schedule_items')
+    .update({ paid: true, paid_at: new Date().toISOString() })
+    .eq('id', itemId);
+}
+
+function renderWhoOwesMeSection(container) {
+  const section = document.createElement('div');
+
+  const heading = document.createElement('h2');
+  heading.className = 'section-heading';
+  heading.textContent = 'Who owes me';
+  section.appendChild(heading);
+
+  const desc = document.createElement('p');
+  desc.className = 'lede';
+  desc.textContent = 'Payment schedules you set up for a saved promissory note or freelance service agreement. This records what’s been marked paid and what’s scheduled next — it doesn’t say what a late or missed payment means.';
+  section.appendChild(desc);
+
+  if (!accountState.configured) {
+    const p = document.createElement('p');
+    p.className = 'library-empty';
+    p.textContent = 'Cloud accounts aren’t turned on for this deployment yet, so there’s nothing to show here.';
+    section.appendChild(p);
+    container.appendChild(section);
+    return;
+  }
+
+  if (!accountState.session) {
+    const p = document.createElement('p');
+    p.className = 'library-empty';
+    p.textContent = 'Sign in, then turn on payment tracking from a saved promissory note or freelance service agreement, to see schedules here.';
+    section.appendChild(p);
+    const signInBtn = document.createElement('button');
+    signInBtn.type = 'button';
+    signInBtn.className = 'secondary';
+    signInBtn.textContent = 'Go to Account';
+    signInBtn.addEventListener('click', () => {
+      renderAccountScreen();
+      showScreen('screen-account');
+    });
+    section.appendChild(signInBtn);
+    container.appendChild(section);
+    return;
+  }
+
+  const listEl = document.createElement('div');
+  listEl.textContent = 'Loading…';
+  section.appendChild(listEl);
+  container.appendChild(section);
+
+  loadWhoOwesMeTrackers(listEl);
+}
+
+async function loadWhoOwesMeTrackers(listEl) {
+  const { data: trackers, error: trackerError } = await accountState.client
+    .from('payment_trackers')
+    .select('id, agreement_id, document_id, payer_name')
+    .eq('user_id', accountState.session.user.id);
+
+  if (trackerError) { listEl.textContent = `Couldn’t load your payment schedules: ${trackerError.message}`; return; }
+  if (!trackers || trackers.length === 0) {
+    listEl.innerHTML = '<p class="library-empty">No payment schedules yet.</p>';
+    return;
+  }
+
+  const { data: items, error: itemsError } = await accountState.client
+    .from('payment_schedule_items')
+    .select('id, tracker_id, installment_number, amount_cents, due_date, paid')
+    .in('tracker_id', trackers.map(t => t.id));
+
+  if (itemsError) { listEl.textContent = `Couldn’t load your payment schedules: ${itemsError.message}`; return; }
+
+  listEl.innerHTML = '';
+  trackers.forEach(tracker => {
+    const trackerItems = (items || []).filter(i => i.tracker_id === tracker.id);
+    const summary = summarizeWhoOwesMeSchedule(trackerItems);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'library-entry';
+
+    const row = document.createElement('div');
+    row.className = 'library-row';
+
+    const info = document.createElement('div');
+    const titleEl = document.createElement('div');
+    titleEl.className = 'library-row-title';
+    const docLabel = WHO_OWES_ME_DOCUMENT_LABELS[tracker.document_id] || tracker.document_id;
+    titleEl.textContent = `${docLabel} — ${tracker.payer_name}`;
+    info.appendChild(titleEl);
+
+    const statusEl = document.createElement('div');
+    statusEl.className = summary.completed ? 'consistency-ok' : 'library-row-date';
+    if (summary.completed) {
+      statusEl.textContent = `Paid in full — all ${summary.totalCount} of ${summary.totalCount} payments received.`;
+    } else {
+      const nextText = summary.nextDue
+        ? `next ${formatWhoOwesMeCents(summary.nextDue.amount_cents)} due ${new Date(summary.nextDue.due_date).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`
+        : 'no payment currently due';
+      statusEl.textContent = `${summary.paidCount} of ${summary.totalCount} received, ${summary.remainingCount} remaining — ${nextText}.`;
+    }
+    info.appendChild(statusEl);
+    row.appendChild(info);
+
+    if (!summary.completed && summary.nextDue) {
+      const markBtn = document.createElement('button');
+      markBtn.type = 'button';
+      markBtn.className = 'primary';
+      markBtn.textContent = `Mark payment ${summary.nextDue.installment_number} received`;
+      markBtn.setAttribute('aria-label', `Mark payment ${summary.nextDue.installment_number} of ${summary.totalCount} for ${tracker.payer_name} as received`);
+      markBtn.addEventListener('click', async () => {
+        markBtn.disabled = true;
+        markBtn.textContent = 'Saving…';
+        const { error } = await markPaymentScheduleItemPaid(summary.nextDue.id);
+        if (error) {
+          markBtn.disabled = false;
+          markBtn.textContent = `Couldn’t save that: ${error.message}`;
+          return;
+        }
+        renderDashboardScreen();
+      });
+      row.appendChild(markBtn);
+    }
+
+    wrap.appendChild(row);
+    listEl.appendChild(wrap);
+  });
+}
+
 // ---------- screen entry point ----------
 function renderDashboardScreen() {
   const container = document.getElementById('dashboard-content');
   container.innerHTML = '';
   renderDashboardDocuments(container);
   renderUpcomingDeadlines(container);
+  renderWhoOwesMeSection(container);
 }
 
 document.getElementById('dashboard-link').addEventListener('click', () => {

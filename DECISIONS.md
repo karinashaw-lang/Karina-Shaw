@@ -8452,3 +8452,187 @@ rather than silently regenerated here.
 Not attempted this pass, left for Step 15.2 per the plan's own split:
 form-fill (SC-100 byte-perfect stamping) and its golden-parity test
 against the official blank form's field map.
+
+## 2026-11-29 — MVP_BUILD_PLAN.md Step 18A: who-owes-me tracker, structured schedule entry instead of parsing free text
+
+Built the opt-in payment tracker end to end -- a new migration (two
+tables), a shared schedule/summary module, two new edge functions, an
+opt-in UI hook on the output screen next to the SoI reminder opt-in,
+a new dashboard section, and a focused unit test -- but, per this
+project's "never apply a migration or run a destructive action
+against a live project from this sandbox" rule, nothing here has
+been applied or deployed.
+
+**The real ambiguity (Global Rule 15: real ambiguity, most
+conservative option, logged), and why parsing was rejected.** The
+step asks for a schedule "parsed from the user's own field values
+(dates + amounts only, no inference about legal meaning)." Checked
+both documents with a payment arrangement
+(`promissory_note_between_individuals`,
+`freelance_service_agreement`, `data/documents.json`): neither stores
+a structured installment schedule. `repaymentTerms` and
+`paymentSchedule` are both free-text `longtext` fields -- prose like
+"Repaid in 12 equal monthly installments of $433.34, beginning
+January 1, 2027" or "50% deposit on signing, 50% on delivery of final
+files." Extracting amounts/dates out of that prose algorithmically
+(regex, a date/number parser, anything short of actually
+understanding the sentence) would be inference about what the text
+*means*, not extraction of an already-structured value -- exactly
+what the step's own parenthetical rules out, and far too unreliable
+to build facts-only tracking on top of (a document that instead says
+"two equal payments, the second 30 days after the first" has no
+dollar figure or date in it at all). This also connects to Global
+Rule 13 (every number on a page is generated or taken from the user's
+own records, never hand-typed *or guessed*) -- a parser's guess at an
+amount is exactly the kind of fabricated-looking number that rule
+exists to prevent, even though it would technically come from "the
+user's own document."
+
+**The conservative choice:** never parse `repaymentTerms`/
+`paymentSchedule` at all. Instead, the opt-in flow
+(`account.js`'s `renderPaymentTrackerOptIn()`) shows a small
+structured form -- number of payments, amount per payment, one due
+date per payment -- SEEDED with defaults computed from each
+document's own genuinely structured fields
+(`principalAmount`+`dueDate`, or `contractPrice` alone), via
+`supabase/functions/_shared/payment_tracker.mjs`'s
+`seedPaymentSchedule()`. The person confirms or edits every row
+before anything is saved. This is still "the user's own field
+values" in the sense the step asks for -- entered once, structured,
+at the moment they opt in -- just never parsed back out of prose.
+
+**Two smaller, logged choices inside the seeding itself (same Global
+Rule 15):**
+- Promissory note (has a `dueDate` -- the final repayment date): the
+  seeded schedule is spaced one month apart, ending exactly ON that
+  date, counting backward for earlier installments. Among several
+  reasonable ways to turn one anchor date into N dates, this was
+  picked because it's the only one that keeps a real document field
+  (not an invented one) as the anchor; it's shown as an editable
+  suggestion, never saved until confirmed, so the choice only has to
+  be sensible, not correct.
+- Freelance service agreement (no due-date field at all): the first
+  payment defaults to about a month out from today, then monthly
+  after that -- a plain, clearly-a-placeholder default, not presented
+  as derived from anything the person typed, for the same reason.
+- Uneven totals (e.g. $5,000 / 6 = $833.33 with 2 cents left over):
+  the leftover cents are added to the LAST installment, so the
+  schedule's total always matches the document's real amount exactly
+  -- never silently short by a few cents.
+
+**Completion state is computed, never stored.** No `completed`
+column exists anywhere in the new schema. Whether a schedule is paid
+off is `remainingCount === 0`, computed fresh from the real
+`payment_schedule_items` rows every time (`summarizeSchedule()`, the
+one place this is computed, reused by the dashboard and the reminder
+function) -- the same "derive it from real rows instead of storing a
+flag that could drift out of sync with them" discipline
+`agreements.last_drift_alert_hash`/`document_shares.first_viewed_at`
+already follow. "Record stays in history" (the step's own acceptance
+line) falls out of this for free: nothing about reaching the
+completed state deletes or needs to delete a row.
+
+**The payer-email gap, and the small addition made to close it.**
+Step 18A.3's optional payer reminders need the payer's email, but
+neither document collects one -- only a name (`borrowerName`/
+`contractorName`). Rather than inventing a separate contact-collection
+flow (out of scope for this step) or silently promising a reminder
+feature that can never actually send anything, a single new, clearly
+optional field -- "payer's email (optional)" -- was added to the
+opt-in form itself and to `payment_trackers.payer_email` (nullable;
+`reminders_opted_in` can only be `true` when it's filled in, enforced
+by a check constraint, not just the UI). Tracking payments received
+works completely without it; only the reminder email needs it, and
+the opt-in form says so plainly ("This document only collects a name
+for the other party, not an email -- reminders can only be sent if an
+email is entered above"). This is logged as a deliberate, small scope
+addition, not a silent one.
+
+**What was built:**
+- `supabase/migrations/20261130000002_payment_trackers.sql` (not
+  applied) -- `public.payment_trackers` (one row per opted-in
+  schedule: `user_id` the payee, `agreement_id` -> `agreements(id)`,
+  `document_id` restricted to the two real documents, `payer_name`,
+  nullable `payer_email`, `reminders_opted_in` with the check
+  constraint above, `unsubscribe_token`/`unsubscribed_at` -- same
+  no-session token trust model as `soi_reminder_optins`) and
+  `public.payment_schedule_items` (one row per installment:
+  `tracker_id`, `installment_number`, `amount_cents`, `due_date`,
+  `paid`/`paid_at` with a matching check constraint, `reminder_sent_at`).
+  A child table, not a jsonb column, specifically so "the payee marks
+  payments received" is a single-row client update under RLS, not a
+  read-modify-write of a whole array. RLS on both tables:
+  select/insert/update/delete-your-own for the signed-in payee; no
+  anon-facing policy on either -- only the two new edge functions
+  (service-role key) ever write `reminder_sent_at`/`unsubscribed_at`.
+- `supabase/functions/_shared/payment_tracker.mjs` (new shared
+  module, same pure-ESM discipline as `document_engine.mjs`/
+  `soi_reminder.mjs`) -- `parseMoneyToCents()`, `seedPaymentSchedule()`,
+  `summarizeSchedule()` (paid/remaining/next-due/completed), and
+  `buildPaymentReminderEmail()` (facts-only copy).
+- `supabase/functions/send-payment-reminders` (new, `verify_jwt:
+  false`, cron-secret-gated) -- same shape as `send-soi-reminders`;
+  reuses the same four CAN-SPAM secrets `send-drift-alerts`/
+  `send-review-requests` already established by name
+  (`RESEND_API_KEY`/`RESEND_FROM_ADDRESS`/`OWNER_REPLY_TO_EMAIL`/
+  `OWNER_MAILING_ADDRESS`), plus its own
+  `PAYMENT_REMINDER_CRON_SECRET` and
+  `PAYMENT_REMINDER_UNSUBSCRIBE_BASE_URL` (same reasoning as the SoI
+  reminder's own two feature-specific secrets). Sends a reminder
+  `PAYMENT_REMINDER_OFFSET_DAYS` (3) before an unpaid installment's
+  due date, once, per installment.
+- `supabase/functions/unsubscribe-payment-reminder` (new, `verify_jwt:
+  false`, no-session token-only trust model, same shape as
+  `unsubscribe-soi-reminder`) -- turns off reminders for a tracker's
+  whole schedule; never touches `payment_schedule_items`.
+- `account.js`'s `renderPaymentTrackerOptIn()`, wired into the same
+  `renderSignatureSection` wrapper `renderSoiReminderOptIn()` already
+  uses, on a new `#payment-tracker-section` div in `index.html` (next
+  to `#soi-reminder-section`). Shown only for the two eligible
+  documents, only signed in; checks for an existing tracker on the
+  same agreement first so re-opening the control doesn't silently
+  create a duplicate schedule.
+- `dashboard.js`'s `renderWhoOwesMeSection()` (new "Who owes me"
+  section, added alongside "Your documents"/"Upcoming deadlines," not
+  in place of either) plus `markPaymentScheduleItemPaid()` -- a
+  direct, RLS-scoped client update, no edge function, same
+  `account.js`-style mutation `renderSessionManagement()`'s sign-out-
+  other-devices call already uses. Every function in this addition is
+  named specifically for this feature (`...WhoOwesMe...`), since this
+  file is expected to gain Step 18B's and 18C's own sections too.
+- `tests/payments/payment_tracker.js` (new, plain Node script, no
+  browser needed since `payment_tracker.mjs` is a pure module, 41
+  checks) -- seeds a 6-payment schedule from a promissory note's own
+  `$5,000`/anchor date, confirms the amounts sum exactly to the total
+  with the remainder on the last installment, confirms the anchored
+  and no-anchor seeding dates, marks 3 of 6 paid out of order and
+  confirms paid/remaining/next-due compute correctly from due dates
+  (not array position), marks all 6 paid and confirms the completed
+  state is reached with all 6 rows still present, and lints the
+  reminder email copy by hand against the step's own banned phrases
+  ("you can sue," "your rights," etc.).
+
+**Copy lint:** `dashboard.js`/`account.js` were already in
+`lint/copy_lint.py`'s `SCAN_FILES` (added for `dashboard.js` in Step
+18's own entry; `account.js` from the start), so no change to that
+list was needed for the new opt-in/dashboard copy -- `python3
+lint/copy_lint.py` covers it automatically. The new edge functions
+(`send-payment-reminders`, `unsubscribe-payment-reminder`) were
+deliberately NOT added to `SCAN_FILES`, following the exact precedent
+already set by `send-soi-reminders`/`send-drift-alerts`/
+`unsubscribe-soi-reminder` (none of which are in that list either,
+despite composing real email/HTML bodies -- only
+`send-review-requests/index.ts` is, per that file's own docstring).
+Their copy was instead checked by hand against
+`lint/advisory_phrases.json`/`lint/enforcement_phrases.json` and is
+also exercised programmatically by `tests/payments/payment_tracker.js`'s
+own banned-phrase check on the real `buildPaymentReminderEmail()`
+output.
+
+**Verification:** `python3 tools/validate_corpus.py` passes (no
+corpus data touched by this step -- `data/clauses.json`/
+`data/documents.json` were read only, never written). `python3
+lint/copy_lint.py` passes. `node tools/regression.js` passes in full
+(all category counts within the existing tolerance, no new console
+errors beyond the sandbox's own pre-existing two proxy-blocked
+resources). `node tests/payments/payment_tracker.js` passes (41/41).

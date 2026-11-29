@@ -552,6 +552,7 @@ function wrapLibraryFunctions() {
     originalRenderSignatureSection();
     renderPurchaseSection();
     renderSoiReminderOptIn();
+    renderPaymentTrackerOptIn();
     renderShareSection();
   };
 }
@@ -1297,6 +1298,302 @@ function renderSoiReminderOptIn() {
   });
 
   container.appendChild(section);
+}
+
+// MVP_BUILD_PLAN.md Step 18A: "Who-owes-me tracker (glue)." Same
+// "opt-in feature attached to a specific purchased document" shape
+// as renderSoiReminderOptIn() just above -- offered on the output
+// screen, right after a promissory note or freelance service
+// agreement is saved, to whoever signed in (the document's owner is
+// the payee being paid, per the step's own framing).
+//
+// WHY THIS NEVER PARSES repaymentTerms/paymentSchedule: see
+// supabase/migrations/20261130000002_payment_trackers.sql's header
+// and DECISIONS.md for the full reasoning. Both fields are free-text
+// `longtext` prose on these documents (data/documents.json) -- there
+// is no structured installment schedule anywhere in either document
+// to extract. Turning prose like "12 equal monthly installments of
+// $433.34..." into real amounts and dates would be inference about
+// what the text means, which the step's own parenthetical rules out.
+// So this control never reads either field -- it only ever reads the
+// genuinely structured principalAmount/dueDate or contractPrice
+// fields, to SEED a small structured form (how many payments, amount
+// per payment, due dates) that the person then confirms or edits
+// before anything is saved. What ends up stored is always what they
+// confirmed, never a parse result.
+const PAYMENT_TRACKER_DOCUMENT_FIELDS = {
+  // dueDate exists on this document (the final repayment due date),
+  // so the seeded schedule is anchored to end on it -- see
+  // seedPaymentScheduleInline() below.
+  promissory_note_between_individuals: { amountField: 'principalAmount', anchorDateField: 'dueDate', payerNameField: 'borrowerName' },
+  // freelance_service_agreement has no due-date field at all, only
+  // the free-text paymentSchedule -- so there's nothing to anchor to,
+  // and the seed falls back to a plain default (see below).
+  freelance_service_agreement: { amountField: 'contractPrice', anchorDateField: null, payerNameField: 'contractorName' },
+};
+
+// Small inline copies of supabase/functions/_shared/payment_tracker.mjs's
+// parseMoneyToCents()/seedPaymentSchedule() -- same "the client keeps
+// its own small duplicate; the one authoritative copy lives in the
+// shared .mjs, reused by send-payment-reminders and proven by
+// tests/payments/payment_tracker.js" discipline
+// previewSoiInitialDueDate() above already follows for
+// soi_reminder.mjs. account.js/dashboard.js are loaded as plain
+// scripts, not ES modules (see index.html), so importing the .mjs
+// directly isn't an option here.
+function parseMoneyToCentsInline(raw) {
+  const str = (raw || '').trim();
+  if (!/\d/.test(str)) return null;
+  const value = parseFloat(str.replace(/[^0-9.]/g, ''));
+  return isNaN(value) ? null : Math.round(value * 100);
+}
+function addMonthsInline(date, months) {
+  const d = new Date(date.getTime());
+  d.setMonth(d.getMonth() + months);
+  return d;
+}
+function seedPaymentScheduleInline({ totalCents, count, anchorDueDate }) {
+  const base = Math.floor(totalCents / count);
+  const remainder = totalCents - base * count;
+  const dates = (anchorDueDate instanceof Date && !isNaN(anchorDueDate.getTime()))
+    ? Array.from({ length: count }, (_, i) => addMonthsInline(anchorDueDate, -(count - 1 - i)))
+    : Array.from({ length: count }, (_, i) => addMonthsInline(addMonthsInline(new Date(), 1), i));
+  return dates.map((dueDate, i) => ({
+    installmentNumber: i + 1,
+    amountCents: i === count - 1 ? base + remainder : base,
+    dueDate,
+  }));
+}
+
+function renderPaymentTrackerOptIn() {
+  const container = document.getElementById('payment-tracker-section');
+  if (!container) return;
+  container.innerHTML = '';
+  if (!accountState.session) return;
+  const entry = currentLibraryEntry();
+  const fieldMap = entry && PAYMENT_TRACKER_DOCUMENT_FIELDS[entry.documentId];
+  if (!entry || !fieldMap) return;
+
+  const section = document.createElement('div');
+  section.className = 'signature-section';
+
+  const heading = document.createElement('h3');
+  heading.textContent = 'Track payments on this document';
+  section.appendChild(heading);
+
+  const desc = document.createElement('p');
+  desc.className = 'signature-note';
+  desc.textContent = 'Turning this on sets up a payment schedule you define below, so you can mark each payment received and see what’s paid, what’s left, and what’s due next on your dashboard. Nothing here is read from the repayment or payment-schedule text in this document — you enter the schedule yourself, starting from a suggestion built off the amount and date already in this document.';
+  section.appendChild(desc);
+
+  const statusEl = document.createElement('p');
+  statusEl.className = 'library-row-date';
+  statusEl.textContent = 'Checking for an existing schedule…';
+  section.appendChild(statusEl);
+
+  const formWrap = document.createElement('div');
+  formWrap.hidden = true;
+  section.appendChild(formWrap);
+
+  container.appendChild(section);
+
+  // Avoid silently creating a second schedule for the same agreement
+  // if this opt-in is opened more than once -- a straightforward
+  // query, not a database constraint, since there's a legitimate
+  // reason someone might one day want more than one (e.g. a second,
+  // later tracker after fully paying off the first), just not by
+  // accident from this control.
+  accountState.client
+    .from('payment_trackers')
+    .select('id')
+    .eq('agreement_id', entry.id)
+    .eq('user_id', accountState.session.user.id)
+    .then(({ data, error }) => {
+      if (error) { statusEl.textContent = `Couldn’t check for an existing schedule: ${error.message}`; return; }
+      if ((data || []).length > 0) {
+        statusEl.textContent = 'This document already has a payment schedule — see “Who owes me” on your dashboard.';
+        return;
+      }
+      statusEl.hidden = true;
+      formWrap.hidden = false;
+      buildForm();
+    });
+
+  function buildForm() {
+    const totalCents = parseMoneyToCentsInline(entry.answers && entry.answers[fieldMap.amountField]);
+    const rawAnchor = fieldMap.anchorDateField ? (entry.answers && entry.answers[fieldMap.anchorDateField]) : null;
+    const parsedAnchor = rawAnchor ? new Date(rawAnchor) : null;
+    const anchorDueDate = parsedAnchor && !isNaN(parsedAnchor.getTime()) ? parsedAnchor : null;
+    const payerName = (entry.answers && entry.answers[fieldMap.payerNameField]) || '';
+
+    if (totalCents === null) {
+      const p = document.createElement('p');
+      p.className = 'library-empty';
+      p.textContent = `Couldn’t read an amount from this document’s ${fieldMap.amountField} field, so a schedule can’t be suggested here.`;
+      formWrap.appendChild(p);
+      return;
+    }
+
+    const countRow = document.createElement('div');
+    countRow.className = 'signature-controls';
+    const countLabel = document.createElement('label');
+    countLabel.textContent = 'Number of payments';
+    countLabel.htmlFor = 'payment-tracker-count';
+    countLabel.style.marginRight = '6px';
+    const countInput = document.createElement('input');
+    countInput.type = 'number';
+    countInput.id = 'payment-tracker-count';
+    countInput.min = '1';
+    countInput.max = '60';
+    countInput.value = '1';
+    countInput.style.width = '70px';
+    countRow.appendChild(countLabel);
+    countRow.appendChild(countInput);
+    formWrap.appendChild(countRow);
+
+    const rowsEl = document.createElement('div');
+    formWrap.appendChild(rowsEl);
+
+    function renderRows() {
+      const count = Math.max(1, Math.min(60, parseInt(countInput.value, 10) || 1));
+      const seeded = seedPaymentScheduleInline({ totalCents, count, anchorDueDate });
+      rowsEl.innerHTML = '';
+      seeded.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'signature-controls';
+        row.dataset.installmentNumber = String(item.installmentNumber);
+
+        const label = document.createElement('span');
+        label.textContent = `Payment ${item.installmentNumber} of ${count}`;
+        label.style.minWidth = '110px';
+        row.appendChild(label);
+
+        const amountInput = document.createElement('input');
+        amountInput.type = 'text';
+        amountInput.className = 'payment-tracker-amount';
+        amountInput.setAttribute('aria-label', `Amount for payment ${item.installmentNumber}`);
+        amountInput.value = `$${(item.amountCents / 100).toFixed(2)}`;
+        row.appendChild(amountInput);
+
+        const dateInput = document.createElement('input');
+        dateInput.type = 'date';
+        dateInput.className = 'payment-tracker-due-date';
+        dateInput.setAttribute('aria-label', `Due date for payment ${item.installmentNumber}`);
+        dateInput.value = item.dueDate.toISOString().slice(0, 10);
+        row.appendChild(dateInput);
+
+        rowsEl.appendChild(row);
+      });
+    }
+    renderRows();
+    // Regenerating on every count change is deliberate and overwrites
+    // any amounts/dates already edited below -- the expected order is
+    // "pick how many payments, then adjust the suggested rows," not
+    // the other way around.
+    countInput.addEventListener('change', renderRows);
+
+    const payerEmailRow = document.createElement('div');
+    payerEmailRow.className = 'signature-controls';
+    const payerEmailInput = document.createElement('input');
+    payerEmailInput.type = 'email';
+    payerEmailInput.placeholder = `${payerName ? payerName + '’s' : 'Payer’s'} email (optional — only needed for reminders)`;
+    payerEmailInput.setAttribute('aria-label', 'Payer’s email address, optional');
+    payerEmailRow.appendChild(payerEmailInput);
+    formWrap.appendChild(payerEmailRow);
+
+    const reminderRow = document.createElement('div');
+    const reminderCheckbox = document.createElement('input');
+    reminderCheckbox.type = 'checkbox';
+    reminderCheckbox.id = 'payment-tracker-reminders';
+    const reminderLabel = document.createElement('label');
+    reminderLabel.htmlFor = 'payment-tracker-reminders';
+    reminderLabel.style.marginLeft = '6px';
+    reminderLabel.textContent = `Email ${payerName || 'the payer'} a reminder a few days before each payment is due`;
+    reminderRow.appendChild(reminderCheckbox);
+    reminderRow.appendChild(reminderLabel);
+    formWrap.appendChild(reminderRow);
+
+    const gapNote = document.createElement('p');
+    gapNote.className = 'library-row-date';
+    gapNote.textContent = 'This document only collects a name for the other party, not an email — reminders can only be sent if an email is entered above.';
+    formWrap.appendChild(gapNote);
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'secondary';
+    saveBtn.textContent = 'Save payment schedule';
+    formWrap.appendChild(saveBtn);
+
+    const resultEl = document.createElement('p');
+    resultEl.className = 'library-row-date';
+    formWrap.appendChild(resultEl);
+
+    saveBtn.addEventListener('click', async () => {
+      resultEl.textContent = '';
+      const remindersWanted = reminderCheckbox.checked;
+      const payerEmail = payerEmailInput.value.trim();
+      if (remindersWanted && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(payerEmail)) {
+        resultEl.textContent = 'Enter a valid payer email address, or turn off reminders.';
+        return;
+      }
+      const rowEls = Array.from(rowsEl.children);
+      const items = [];
+      for (const rowEl of rowEls) {
+        const amountCents = parseMoneyToCentsInline(rowEl.querySelector('.payment-tracker-amount').value);
+        const dueDateStr = rowEl.querySelector('.payment-tracker-due-date').value;
+        if (amountCents === null || !dueDateStr) {
+          resultEl.textContent = 'Every payment needs an amount and a due date.';
+          return;
+        }
+        items.push({ installment_number: Number(rowEl.dataset.installmentNumber), amount_cents: amountCents, due_date: dueDateStr });
+      }
+
+      saveBtn.disabled = true;
+      resultEl.textContent = 'Saving…';
+      const { data: trackerRow, error: trackerError } = await accountState.client
+        .from('payment_trackers')
+        .insert({
+          user_id: accountState.session.user.id,
+          agreement_id: entry.id,
+          document_id: entry.documentId,
+          payer_name: payerName || 'the other party',
+          payer_email: payerEmail || null,
+          reminders_opted_in: remindersWanted,
+          unsubscribe_token: generateShareToken(),
+        })
+        .select()
+        .single();
+
+      if (trackerError || !trackerRow) {
+        saveBtn.disabled = false;
+        // The most likely real-world cause: this document hasn't
+        // finished syncing to the cloud yet (agreement_id's foreign
+        // key has nothing to point to), not a mistake in what was
+        // typed above.
+        resultEl.textContent = `Couldn’t save that: ${trackerError ? trackerError.message : 'unknown error'}. If this document was just generated, wait a moment for it to finish syncing and try again.`;
+        return;
+      }
+
+      const { error: itemsError } = await accountState.client
+        .from('payment_schedule_items')
+        .insert(items.map(item => ({ ...item, user_id: accountState.session.user.id, tracker_id: trackerRow.id })));
+
+      if (itemsError) {
+        // Don't leave an empty, schedule-less tracker row behind --
+        // the save either fully succeeds or leaves nothing new.
+        await accountState.client.from('payment_trackers').delete().eq('id', trackerRow.id);
+        saveBtn.disabled = false;
+        resultEl.textContent = `Couldn’t save the schedule: ${itemsError.message}`;
+        return;
+      }
+
+      formWrap.innerHTML = '';
+      const doneEl = document.createElement('p');
+      doneEl.className = 'library-row-date';
+      doneEl.textContent = '‘Who owes me’ on your dashboard now tracks this schedule.';
+      formWrap.appendChild(doneEl);
+    });
+  }
 }
 
 // Phase 7.4: session management. "Sign out of other devices" needs no
