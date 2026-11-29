@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Phase 9.5: "scans all user-facing strings ... for advisory phrases
-and enforcement-claim phrases, and fails CI on matches."
+"""Phase 9.5 / MVP_BUILD_PLAN.md Step 19A.1: "scans all user-facing
+strings ... for advisory phrases and enforcement-claim phrases, and
+fails CI on matches."
 
 Corpus text (whyWeAsk/helpText, search copy, filing/next_steps.json)
 already has its own check against lint/advisory_phrases.json, in
@@ -15,6 +16,29 @@ ordinary contract language describing what using the service requires
 which is what "inform, never advise" actually governs. Mixing the two
 would either force those pages into unnatural legal English or make
 this lint useless by forcing the phrase lists down to nothing.
+
+Step 19A.1 widened SCAN_FILES to the rest of the site's real
+user-facing surface, with the same exclusion logic applied explicitly
+rather than by omission:
+  - methodology.html, changelog.html: in scope. Narrative/explainer
+    pages in Groundtruth's own voice, same as index.html/trust.html --
+    nothing about them is conventional legal-contract language, so the
+    privacy/terms/storage-notice exclusion above doesn't apply.
+  - supabase/functions/send-review-requests/index.ts: in scope. The
+    only edge function that composes a real email body a user reads
+    (the Phase-17 review-request email); the rest of supabase/functions
+    return terse technical error strings, not copy in Groundtruth's
+    advisory/informing voice, so they're left out on the same
+    "ordinary, not advisory" logic, not by oversight.
+  - tools/generate_seo_pages.py, tools/generate_verify_pages.py: in
+    scope. These generate the actual HTML strings served on SEO/verify
+    pages (build/seo/, build/verify/) -- the generator source *is* the
+    user-facing copy, the same way corpus JSON is scanned as source by
+    tools/validate_corpus.py rather than by rendering it first.
+  - tools/generate_data_inventory.py: deliberately NOT added. It
+    renders PRIVACY_DATA_INVENTORY.md, an internal reference document
+    (same category as DECISIONS.md/OWNER_TODO.md) that build_site.py
+    already excludes from the public site -- nothing a user reads.
 
 Scans raw file text, comments included, not just string literals --
 deliberately conservative. A comment describing the real UI wording
@@ -35,7 +59,14 @@ import sys
 # for the same reason: it's what lets tests/lint/test_copy_lint.py run
 # this against a disposable tmp directory via cwd=, instead of always
 # scanning the real repo regardless of what's being tested.
-SCAN_FILES = ['index.html', 'sign.html', 'app.js', 'account.js', 'sign.js', 'trust.html']
+SCAN_FILES = [
+    'index.html', 'sign.html', 'app.js', 'account.js', 'sign.js', 'trust.html',
+    # Step 19A.1: full-site sweep (see the module docstring above for
+    # why each of these is in scope and the rest of the site isn't).
+    'methodology.html', 'changelog.html',
+    'supabase/functions/send-review-requests/index.ts',
+    'tools/generate_seo_pages.py', 'tools/generate_verify_pages.py',
+]
 
 
 def load_phrases():

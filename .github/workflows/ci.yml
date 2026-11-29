@@ -167,6 +167,8 @@ jobs:
         run: node tests/tools/test_ingest_feedback_findings.js
       - name: Run test_error_report_summary.js
         run: node tests/tools/test_error_report_summary.js
+      - name: Run test_disclaimer_consistency.js
+        run: node tests/lint/test_disclaimer_consistency.js
       - name: Run contract_matcher unit tests
         run: node tests/contract_matcher/test_contract_matcher.js
       - name: Run stripe-webhook idempotency/dispute-resolution unit tests
