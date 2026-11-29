@@ -7800,3 +7800,106 @@ dedicated future step.
 it fails on injected drift before relying on it). Full gate list
 (`validate_corpus.py`, `regression.js`, `golden.js`, `axe_check.js`,
 etc.) re-run clean after these changes.
+## 2026-11-29 — MVP_BUILD_PLAN.md Step 16: Statement of Information reminder, written and unapplied
+
+Built the opt-in SoI reminder end to end -- a new migration, two new
+edge functions, a shared due-window module, an opt-in UI hook on the
+output screen, and a focused unit test -- but, per this step's own
+instructions and this project's "never apply a migration or run a
+destructive action against a live project from this sandbox" rule,
+nothing here has been applied or deployed. See `OWNER_TODO.md` item 16
+for exactly what that leaves for the owner to do.
+
+**The due-date rule was reused, not re-derived.** This corpus already
+researched and verified it: `data/clauses.json`'s `soi_filing_deadlines`
+clause (checkedDate 2026-09-02, Cal. Corp. Code §§ 1502(a)/(d) for
+corporations and §§ 17702.09(a)/(c) for LLCs) -- an initial Statement
+of Information is due within 90 days of the entity's formation
+articles being filed, the *same* 90 days for both entity types (what
+differs between them is the *recurring* cadence after that first
+filing -- annual vs. biennial -- which isn't reachable from a
+formation date alone, so this feature only ever reminds about the one
+initial filing). `filing/next_steps.json` already encodes this exact
+rule as a computed reminder on `llc_articles_of_organization` and
+`articles_of_incorporation` (`offsetDays: 90` on both); this step's
+math is the same rule, lifted into its own shared, testable module
+rather than copied inline.
+
+**No verified Secretary-of-State *filing fee* dollar amount exists
+anywhere in this corpus for the Statement of Information** -- Step 15
+(filing-instruction sheets), which would normally carry that, hasn't
+reached this document yet (`filing/README.md`). Rather than invent one
+to satisfy the plan's "current fee with check date" language, the
+reminder emails state the one real, sourced dollar figure this corpus
+already has tied to this filing: the $250 statutory penalty for a
+*delinquent* (not-filed) statement, `data/clauses.json`'s
+`soi_penalty_for_nonfiling` clause (checkedDate 2026-09-02, Cal. Rev. &
+Tax. Code § 19141) -- stated honestly as a late-filing penalty, never
+dressed up as a filing fee. "Where it's filed" reuses
+`agentservice_change_after_formation`'s citation of the Secretary of
+State's own FAQ guidance naming bizfileOnline.sos.ca.gov as the filing
+portal (same checkedDate).
+
+**What was built:**
+- `supabase/migrations/20261130000000_soi_reminder_optins.sql` (not
+  applied) -- `public.soi_reminder_optins`, one row per opt-in:
+  `user_id`/`guest_email` (the plan's own "user id or guest email,"
+  though today's checkout flow is always authenticated so every real
+  row carries `user_id`), `document_id` restricted to the two real CA
+  formation documents, `entity_type`, `formation_date`,
+  `reminder_email`, `reminder_60_sent_at`/`reminder_14_sent_at`,
+  `unsubscribed_at`, `unsubscribe_token`. RLS follows entitlements'
+  shape exactly: select/insert/delete-your-own for a signed-in user,
+  no client-facing update policy at all -- only the two new edge
+  functions, with the service-role key, ever set the `_sent_at`/
+  `unsubscribed_at` columns.
+- `supabase/functions/_shared/soi_reminder.mjs` (new shared module,
+  same "pure ESM, zero DOM/Deno dependency" discipline
+  `document_engine.mjs` already established) -- `computeSoiReminderDates()`
+  (the due-window math), the entity-specific statutory citations, the
+  filing-location and late-filing-penalty facts, and
+  `buildSoiReminderEmail()` (facts-only copy, no advisory phrasing).
+- `supabase/functions/send-soi-reminders` (new, `verify_jwt: false`,
+  cron-secret-gated -- same shape as `send-review-requests`, read in
+  full before writing this) -- queries pending opt-ins, sends whichever
+  of the two reminders is due, marks it sent.
+- `supabase/functions/unsubscribe-soi-reminder` (new, `verify_jwt:
+  false`, no-session token-only trust model -- same shape as
+  `share-view`/`share-sign`) -- the link every reminder email carries;
+  idempotent, one-way, returns a small confirmation HTML page.
+- `account.js`'s `renderSoiReminderOptIn()`, wired into the same
+  `renderSignatureSection` wrapper `renderPurchaseSection()`/
+  `renderShareSection()` already use -- a small, contained section on
+  the output screen's existing `#soi-reminder-section` div (added next
+  to `#purchase-section`/`#share-section` in `index.html`), shown only
+  for `llc_articles_of_organization`/`articles_of_incorporation`, only
+  signed in. Collects exactly the three fields the plan allows: entity
+  type (fixed by the document, never asked as free text), formation
+  date (prefilled from the document's own `articlesFiledDate` answer
+  when present), reminder email (prefilled from the account's email,
+  editable). Not gated on having purchased yet -- the reminder is a
+  free nudge, not a paywalled feature.
+- `tests/filing/soi_reminder.js` (new, plain Node script, no browser
+  needed since `soi_reminder.mjs` is a pure module) -- seeds several
+  entity-type/formation-date combinations (including a month/year
+  boundary and a leap-year one) and asserts the due date and both
+  reminder dates land exactly where the 90/60/14-day math says they
+  should, confirms an LLC and a corporation seeded on the same
+  formation date get the identical initial due date, confirms the
+  blank/unparseable-date edge cases degrade to a neutral status rather
+  than guessing, and lints the actual email copy against the same
+  advisory-phrase pattern `tests/filing/next_steps.js` already uses.
+
+**Verification:** `python3 tools/validate_corpus.py` passes (no
+corpus data touched by this step). `python3 lint/copy_lint.py` passes
+(the new `account.js` opt-in copy is clean). `node tests/filing/soi_reminder.js`
+passes (33 checks). `node tools/regression.js` fails on one
+pre-existing, unrelated check -- "categories are not level: spread
+93..95" (`data/documents.json`'s category counts drifted out of the
+"differ by at most one" band this check enforces) -- confirmed
+unrelated: this step never reads or writes `data/documents.json`
+(Step 16's own instructions forbid touching corpus data), and the
+failure reproduces identically with none of this step's files present.
+Left as a disclosed, pre-existing gap for a future session rather than
+silently worked around by editing corpus content outside this step's
+scope.

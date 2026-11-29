@@ -640,3 +640,40 @@ the reason Option A was chosen. This matches item 8's existing note
 above; nothing new to decide here unless a subscription add-on
 (Option C) is revisited later, at which point the renewal-law
 checklist becomes live again, not before.
+## 17. Apply the new SOI-reminder migration, deploy two new edge functions, and set four secrets
+
+MVP_BUILD_PLAN.md Step 16 ("Statement of Information reminder") is
+written, but nothing in it has been applied or deployed from this
+sandbox -- see this project's "never apply a migration or run a
+destructive action against a live project from this sandbox" rule.
+Three things only you can do:
+
+1. **Apply `supabase/migrations/20261130000000_soi_reminder_optins.sql`**
+   (`supabase db push`, or paste it into the dashboard's SQL editor) --
+   the new `public.soi_reminder_optins` table nothing else in this step
+   works without.
+2. **Deploy the two new edge functions** with the `verify_jwt` setting
+   each one's own header names: `supabase/functions/send-soi-reminders`
+   (`verify_jwt: false` -- same reasoning as `send-review-requests`:
+   there's no session in a cron-triggered context, a shared secret
+   takes its place) and `supabase/functions/unsubscribe-soi-reminder`
+   (`verify_jwt: false` -- same no-session, token-only trust model as
+   `share-view`/`share-sign`).
+3. **Set four new secrets** on `send-soi-reminders` (Supabase dashboard
+   -> this project -> Edge Functions -> send-soi-reminders -> Secrets,
+   or `create_edge_function_secret`):
+
+   | Secret | What it's for |
+   | --- | --- |
+   | `SOI_REMINDER_CRON_SECRET` | A random string you make up. Whatever triggers this function on a schedule must send it back as the `X-Cron-Secret` header, or the function returns 401 -- same pattern as `REVIEW_EMAIL_CRON_SECRET`, deliberately a different value so the two functions can't trigger each other. |
+   | `SOI_REMINDER_UNSUBSCRIBE_BASE_URL` | The deployed `unsubscribe-soi-reminder` function's own URL (e.g. `https://<project-ref>.functions.supabase.co/unsubscribe-soi-reminder`) -- folded into each reminder email as `?token=<row's token>`. |
+   | `RESEND_API_KEY` / `RESEND_FROM_ADDRESS` | Can reuse the same values already set for `send-review-requests` (item 7 above) -- same provider, same verified "from" domain. |
+
+   `OWNER_MAILING_ADDRESS` (item 7's CAN-SPAM requirement) is reused
+   as-is; this function refuses to send without it, same as
+   `send-review-requests`.
+
+   Once applied/deployed/set, schedule `send-soi-reminders` to run
+   once a day (Supabase dashboard -> Edge Functions -> Cron, or any
+   external scheduler), the same way item 7 describes for
+   `send-review-requests`. A run with nothing due is a harmless no-op.

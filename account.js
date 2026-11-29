@@ -448,6 +448,7 @@ function wrapLibraryFunctions() {
   renderSignatureSection = function () {
     originalRenderSignatureSection();
     renderPurchaseSection();
+    renderSoiReminderOptIn();
     renderShareSection();
   };
 }
@@ -1027,6 +1028,164 @@ function renderPurchaseSection() {
   });
   section.appendChild(buyBtn);
   section.appendChild(errEl);
+
+  container.appendChild(section);
+}
+
+// MVP_BUILD_PLAN.md Step 16: "at formation purchase, offer an opt-in
+// SoI reminder." Shown on the output screen next to Buy this
+// document/Share for signature, for exactly the two CA entity-
+// formation documents this corpus's launch set has
+// (data/documents.json) -- never for any other document. Not gated on
+// isEntitledFor(): the reminder itself is a free compliance nudge, not
+// a paywalled feature, so it's offered whether someone is about to
+// buy or already owns the document. Collects ONLY what the plan
+// allows -- entity type, formation date, reminder email -- nothing
+// else: entity type is fixed by which of the two documents this is
+// (never asked as free text), formation date is prefilled from the
+// document's own articlesFiledDate answer when the person already
+// entered one, and the reminder email starts prefilled with the
+// signed-in account's email but stays editable, since the plan's
+// "reminder email" is its own field, not necessarily the account's.
+const SOI_REMINDER_DOCUMENT_ENTITY_TYPES = {
+  llc_articles_of_organization: 'llc',
+  articles_of_incorporation: 'corporation',
+};
+
+// A small, inline preview copy of the due-window math -- just enough
+// to show "due [date]" right after typing a formation date. The real,
+// authoritative computation this reminder is actually sent from lives
+// in one place, supabase/functions/_shared/soi_reminder.mjs
+// (imported by the send-soi-reminders edge function at send time, and
+// covered by tests/filing/soi_reminder.js); this is only a preview,
+// same "app.js/account.js keep their own small inline copy" discipline
+// document_engine.mjs's header describes for the analogous client/
+// server split elsewhere in this project. Reuses the exact rule this
+// corpus already verified (data/clauses.json's `soi_filing_deadlines`
+// clause, checkedDate 2026-09-02): an initial Statement of Information
+// is due 90 days after the entity's formation articles are filed, the
+// same for both entity types.
+function previewSoiInitialDueDate(formationDateStr) {
+  const raw = (formationDateStr || '').trim();
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  if (isNaN(parsed.getTime())) return null;
+  const due = new Date(parsed.getTime());
+  due.setDate(due.getDate() + 90);
+  return due;
+}
+
+function renderSoiReminderOptIn() {
+  const container = document.getElementById('soi-reminder-section');
+  if (!container) return;
+  container.innerHTML = '';
+  if (!accountState.session) return;
+  const entry = currentLibraryEntry();
+  const entityType = entry && SOI_REMINDER_DOCUMENT_ENTITY_TYPES[entry.documentId];
+  if (!entry || !entityType) return;
+
+  const section = document.createElement('div');
+  section.className = 'signature-section';
+
+  const heading = document.createElement('h3');
+  heading.textContent = 'Statement of Information reminder';
+  section.appendChild(heading);
+
+  const desc = document.createElement('p');
+  desc.className = 'signature-note';
+  desc.textContent = 'California requires an initial Statement of Information within 90 days of this entity’s formation articles being filed. Turning this on emails two reminders — 60 days before that date, and 14 days before. Only an entity type, a formation date, and an email address are collected for this; unsubscribe at any time from either email.';
+  section.appendChild(desc);
+
+  const checkboxRow = document.createElement('div');
+  const optInCheckbox = document.createElement('input');
+  optInCheckbox.type = 'checkbox';
+  optInCheckbox.id = 'soi-reminder-optin-checkbox';
+  const optInLabel = document.createElement('label');
+  optInLabel.htmlFor = 'soi-reminder-optin-checkbox';
+  optInLabel.textContent = 'Email me these two reminders';
+  optInLabel.style.marginLeft = '6px';
+  checkboxRow.appendChild(optInCheckbox);
+  checkboxRow.appendChild(optInLabel);
+  section.appendChild(checkboxRow);
+
+  const formRow = document.createElement('div');
+  formRow.className = 'signature-controls';
+  formRow.hidden = true;
+
+  const dateInput = document.createElement('input');
+  dateInput.type = 'date';
+  dateInput.setAttribute('aria-label', 'Formation date');
+  const prefillRaw = (entry.answers && entry.answers.articlesFiledDate) || '';
+  const prefillParsed = prefillRaw ? new Date(prefillRaw) : null;
+  if (prefillParsed && !isNaN(prefillParsed.getTime())) {
+    dateInput.value = prefillParsed.toISOString().slice(0, 10);
+  }
+  formRow.appendChild(dateInput);
+
+  const emailInput = document.createElement('input');
+  emailInput.type = 'email';
+  emailInput.placeholder = 'Reminder email address';
+  emailInput.setAttribute('aria-label', 'Reminder email address');
+  emailInput.value = (accountState.session.user && accountState.session.user.email) || '';
+  formRow.appendChild(emailInput);
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'secondary';
+  saveBtn.textContent = 'Save reminder';
+  formRow.appendChild(saveBtn);
+  section.appendChild(formRow);
+
+  const previewEl = document.createElement('p');
+  previewEl.className = 'library-row-date';
+  section.appendChild(previewEl);
+
+  const resultEl = document.createElement('p');
+  resultEl.className = 'library-row-date';
+  section.appendChild(resultEl);
+
+  function updatePreview() {
+    const due = previewSoiInitialDueDate(dateInput.value);
+    previewEl.textContent = due
+      ? `Initial filing due ${due.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })} — reminders would go out 60 and 14 days before that date.`
+      : '';
+  }
+
+  optInCheckbox.addEventListener('change', () => {
+    formRow.hidden = !optInCheckbox.checked;
+    if (optInCheckbox.checked) updatePreview();
+  });
+  dateInput.addEventListener('input', updatePreview);
+
+  saveBtn.addEventListener('click', async () => {
+    resultEl.textContent = '';
+    const formationDate = dateInput.value;
+    const reminderEmail = emailInput.value.trim();
+    if (!formationDate) {
+      resultEl.textContent = 'Enter a formation date first.';
+      return;
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(reminderEmail)) {
+      resultEl.textContent = 'Enter a valid reminder email address.';
+      return;
+    }
+    saveBtn.disabled = true;
+    resultEl.textContent = 'Saving…';
+    const { error } = await accountState.client.from('soi_reminder_optins').insert({
+      user_id: accountState.session.user.id,
+      document_id: entry.documentId,
+      entity_type: entityType,
+      formation_date: formationDate,
+      reminder_email: reminderEmail,
+      unsubscribe_token: generateShareToken(),
+    });
+    saveBtn.disabled = false;
+    if (error) {
+      resultEl.textContent = `Couldn’t save that: ${error.message}`;
+      return;
+    }
+    resultEl.textContent = 'Saved — the two reminder emails will go to the address above.';
+  });
 
   container.appendChild(section);
 }
