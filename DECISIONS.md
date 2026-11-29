@@ -8017,3 +8017,201 @@ and the new `node tests/drift/drift_hash.js` (15/15) all pass.
 `deno` binary in this sandbox to typecheck the new edge function
 itself, so it was reviewed by hand against `send-review-requests`'
 already-proven shape instead, exactly as its own header comment says.
+
+## 2026-11-29 — MVP_BUILD_PLAN.md Step 15.1: filing instruction sheets (content only; form-fill is Step 15.2, not this pass)
+
+**Which documents actually get filed, decided before any research.**
+Scanned all 128 launch-set documents (`LAUNCH_SET_PROPOSAL.md`), not
+just the wedge cluster the plan names as examples. 17 genuinely get
+filed with a government office: the Secretary of State's 7
+formation/dissolution/statement filings (`llc_articles_of_organization`,
+`statement_of_information`, `articles_of_incorporation`,
+`corporate_dissolution`, `llc_dissolution_cancellation`,
+`nonprofit_articles_of_incorporation`, `domestic_partnership_declaration`),
+the IRS EIN application (`ein_info_sheet` -- the wedge cluster's own
+description already calls this one out as needed right after
+formation, and a federal application with its own portal/fee($0)/
+processing-time/confirmation-letter facts fits the sheet shape
+cleanly even though it isn't a state filing), and 9 Superior Court
+petitions (`small_claims_info_sheet`, `name_change_petition_info_sheet`,
+`civil_harassment_restraining_order`, `dvro_petition_information`,
+`guardianship_petition`, `adult_conservatorship_petition_info`,
+`grandparent_visitation_petition`, `paternity_action_petition`,
+`fictitious_business_name_statement` -- the last one filed with a
+county clerk, not a court, grouped here only for "genuinely filed
+somewhere, not a court/SOS filing").
+
+**Deliberately excluded, and why -- not silently dropped:** every
+drafting-only template, private contract, internal HR policy, and
+notice that only ever changes hands between private parties (a will,
+an NDA, a lease, a termination letter) -- none of those are filed
+anywhere. Also excluded, as genuine close calls rather than oversights:
+`agent_for_service_of_process_info_sheet`/`llc_annual_fee_info_sheet`
+(duties/tax-amount explainers, not separately filed -- the LLC's
+agent change and the $800 tax already have their own homes in this
+document's text and `filing/next_steps.json` respectively);
+`s_corp_election_overview` (IRS Form 2553 is a federal tax election,
+not a registration-type filing, and isn't named in the wedge cluster);
+`warn_notice` (Cal/WARN notice to EDD is a mandatory government
+*submission* with no fee, which is close to in-scope, but it's an
+employer-compliance notice, not a document the signer files for their
+own matter the way every other sheet here is, so it was left for a
+future pass rather than force-fit); `voluntary_declaration_of_parentage`
+(which of several possible offices -- county recorder, hospital, CA
+Dept. of Child Support Services -- actually receives it wasn't
+nailable down within reasonable effort); the four deed documents
+(`grant_deed`, `quitclaim_deed`, `deed_of_trust_promissory_note`,
+`transfer_on_death_deed` -- County Recorder, but the fee is per-county
+with no statewide figure to cite, the same genuine-variance problem
+`fictitious_business_name_statement` below is kept in spite of, not
+excluded over, since that one at least has a clean, reused filing-
+office citation already in this corpus); and `small_estate_affidavit`/
+the mechanics-lien documents (presented to a private party or server,
+not filed with a government office at all).
+
+**Real research, not invented numbers.** `sos.ca.gov` (LLC/corporation
+forms-and-fees pages, the Domestic Partners Registry forms-fees page,
+service-options page, bizfile terms), `irs.gov`, and the Judicial
+Council's own Statewide Civil Fee Schedule (effective 2026-01-01,
+PDF) and DVRO Benchguide were fetched directly (curl with a browser
+UA, or `pdftotext` on the saved PDF, when the summarizing fetch tool
+returned a paraphrase instead of the page's own text) on 2026-11-29,
+and every `quote` field in `filing/filing_sheets.json` is that exact
+text, not a rewording. `leginfo.legislature.ca.gov` and one county
+site refused every direct fetch today (403/DNS, not a content
+problem); `california.public.law` (a mirror, `sourceClass: "mirror"`,
+never presented as primary) stood in for CCP § 527.6's text where
+leginfo wouldn't load. Two already-verified clause citations
+(`data/clauses.json`'s `fbn_filing_requirement`'s § 17915 citation, and
+`fbn_publication_requirement`'s citations) were reused
+verbatim for `fictitious_business_name_statement`, carrying their
+original 2026-09-02 checked-date forward rather than re-stamped with
+today's date for a fact this pass didn't itself re-fetch.
+
+**Where a fact genuinely isn't a single number, it's labeled that way,
+not guessed.** `fictitious_business_name_statement`'s fee, payment
+methods, and processing time are all `confirmed: false` -- a DBA
+filing fee is set by each of the 58 county clerks separately (several
+county pages turned up during research showing figures from $30 to
+$75-plus, confirming there's no one statewide number to cite, not
+that this pass simply didn't look). `domestic_partnership_declaration`'s
+processing time and what-you-get-back are also `confirmed: false` --
+the Secretary of State's own Domestic Partners Registry page states
+neither, unlike its business-entities pages, which do.
+`grandparent_visitation_petition`/`paternity_action_petition`'s fee
+fields state the real conditional logic (a new family-law case pays
+the standard $435 first-paper fee under GC 70670(a); a motion inside
+an already-open case pays $60 under GC 70677(a)) rather than picking
+one of the two numbers arbitrarily.
+
+**Data model: a new `filing/filing_sheets.json`, not an extension of
+`filing/next_steps.json`.** Read `next_steps.json`'s schema and its
+`validate_corpus.py`/test coverage closely before deciding (see
+`filing/README.md`'s now-expanded entry for the full reasoning): that
+file's shape is a sparse list of future *steps*, each optionally
+carrying a `reminder` computed from a date the document's own `fields`
+collect. A filing sheet isn't a future step or a reminder at all --
+it's a fixed set of present-tense facts about the filing itself, and
+the plan's own "every fee/address/URL/timeline is corpus data with
+citation, sourceClass, check date" asks for per-*field* sourcing (fee
+sourced separately from payment methods, separately from processing
+time), not one citation list per whole entry the way one next-step
+gets. Forcing five independently-sourced facts into one step would
+have meant either merging their citations into a single list (losing
+which citation backs which fact) or inventing a fake `reminder` that
+isn't one. The new file is still keyed by document id and just as
+sparse by design (only a document genuinely filed gets an entry), and
+still carries the same per-field citation shape (`case`/`cite`/`url`/
+`quote`/`sourceClass`/`state`) as every clause and `next_steps.json`
+step already does -- just one citation list per field instead of per
+step, plus the new `confirmed` boolean the paragraph above explains.
+
+**CI enforcement, in `validate_corpus.py`, immediately after the
+existing `next_steps.json` block, same `check()` pattern:** a known
+document id; `title`/`state` present; all five fields (`filingOffice`/
+`fee`/`paymentMethods`/`processingTime`/`whatYouGetBack`) present with
+a non-empty `body`; `confirmed` explicitly `true` or `false` (never
+silently absent -- the plan's "CI fails the build if any fee/URL
+lacks a corpus source + current check date" is enforced exactly by
+requiring, for every field left `confirmed: true`, a real non-future
+`checkedDate` and at least one citation with every one of
+`case`/`cite`/`url`/`quote` filled in, an `https://` url, and a valid
+`sourceClass`/`state`); a field honestly marked `confirmed: false`
+skips that requirement but still has its `body`/advisory-lint checks
+run. The advisory-phrase lint (same `lint/advisory_phrases.json` list)
+extends to this file's `title`s and every field's `body`, the same way
+it already extends to `next_steps.json`'s. New
+`tests/validate_corpus/test_filing_sheets.py` (22/22) exercises every
+one of these branches directly, following
+`test_filing_next_steps.py`'s exact "synthetic corpus in a throwaway
+dir, run the real `validate_corpus.py` against it" approach --
+including the two checks that are literally the plan's own CI
+sentence (`test_confirmed_true_with_no_citations_caught`,
+`test_confirmed_true_with_no_checked_date_caught`).
+
+**Display: "Free in preview; appendix in paid export," on both the
+free and paid side for real, not just the free half.** Free preview:
+`app.js`'s new `renderFilingSheet()`, right next to the existing
+`renderNextSteps()` on the same always-free output screen (new
+`#output-filing-sheet` section in `index.html`, styled to match
+`.next-steps-section` in `styles.css`), plus the same appendix lines
+in `buildPlainText()`/`buildPdfDocDefinition()`/`buildDocxDocument()`
+client-side. Paid export: `document_engine.mjs`'s own comment already
+documented `nextSteps`/`signature` as left empty server-side because
+they need live client state the server doesn't have -- a filing sheet
+needs nothing but the document id, so it doesn't share that gap.
+Added `filingSheetFor()`/`buildFilingSheetLines()` to
+`document_engine.mjs` (an optional 5th `filingSheets` parameter on
+`buildDocumentContent()`, following the same pattern
+`verificationLevels` already uses, not a breaking signature change --
+confirmed by re-running `tests/release_document/test_document_engine_parity.js`,
+which doesn't call `buildDocumentContent()` directly and so was
+unaffected either way), then wired `release-document/index.ts`'s own
+`buildContent()`/`renderPdf()`/`buildDocxChildren()` to the same
+lookup, bundled from a new `launch_set_filing_sheets.json`
+`tools/build_release_bundle.py` now produces (filtered to the launch
+set, the same way documents/clauses/levels already are -- all 17
+filing sheets happen to be launch-set documents, so none were
+dropped by the filter). A document with no filing sheet renders
+nothing extra, same as `nextSteps` already does for a document with
+no next step.
+
+**Golden fixtures regenerated, not hand-edited:**
+`node tests/golden/golden.js --update` changed exactly the 17
+documents that now have a filing sheet (confirmed by its own diff
+output) and nothing else.
+
+**New tests:** `tests/validate_corpus/test_filing_sheets.py` (22/22,
+the CI-check regression tests) and `tests/filing/filing_sheets.js`
+(new, end-to-end in a headless browser -- mirrors
+`tests/filing/next_steps.js`'s structure: confirms the real pilot
+data's shape, the free on-screen section renders and is hidden for a
+document with no sheet (`nda`), and the real `$70` LLC-1 fee text
+round-trips through the plain-text, PDF, and DOCX exports as real
+extracted content, not just asserted in the DOM). Both added to
+`.github/workflows/ci.yml` next to their `next_steps` siblings.
+
+**Verification:** `python3 tools/validate_corpus.py`,
+`python3 lint/copy_lint.py`, `node tools/regression.js`,
+`node tests/golden/golden.js` (747/747 after `--update`),
+`python3 tests/validate_corpus/test_filing_next_steps.py` (22/22,
+unchanged), the new `test_filing_sheets.py` (22/22), the new
+`tests/filing/filing_sheets.js` (17/17 checks), the existing
+`tests/filing/next_steps.js` (unaffected, still 22/22),
+`tests/release_document/test_document_engine_parity.js` (unaffected),
+`tests/pdf/pdf_golden.js`/`tests/docx/docx_golden.js` (unaffected,
+sampled documents happened not to include a filing-sheet one, but
+exercise the same shared render path), `tests/library/consistency.js`,
+`tests/library/versioning.js`, `tests/share/sign_page.js`, and
+`tests/accessibility/axe_check.js` (0 serious/critical violations)
+all pass. `node --check app.js` and a plain Node `import()` of
+`document_engine.mjs` both succeed. `tools/tiering.py --check` and
+`tools/build_citation_index.py --check` report pre-existing staleness
+confirmed present before this step touched anything (this step added
+no `data/clauses.json`/`data/documents.json` content, only
+`filing/filing_sheets.json`), left for whichever step owns that gap
+rather than silently regenerated here.
+
+Not attempted this pass, left for Step 15.2 per the plan's own split:
+form-fill (SC-100 byte-perfect stamping) and its golden-parity test
+against the official blank form's field map.

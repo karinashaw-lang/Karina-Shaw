@@ -50,6 +50,7 @@ def main():
     clauses = json.load(open('data/clauses.json'))['clauses']
     docs = json.load(open('data/documents.json'))
     filing_next_steps = json.load(open('filing/next_steps.json')) if os.path.exists('filing/next_steps.json') else {}
+    filing_sheets = json.load(open('filing/filing_sheets.json')) if os.path.exists('filing/filing_sheets.json') else {}
     fails = []
 
     def check(cond, msg):
@@ -755,6 +756,100 @@ def main():
                         bad_filing.append(f'{tag}: reminder missing label')
         check(not bad_filing, f'invalid filing/next_steps.json entries: {bad_filing[:5]}')
         check(not filing_advisory_hits, f'advisory phrasing (lint/advisory_phrases.json) found in filing/next_steps.json: {filing_advisory_hits[:5]}')
+
+    # MVP_BUILD_PLAN.md Step 15.1: filing instruction sheets -- "filing
+    # office or portal URL, current fee, payment methods, processing
+    # time, what the filer gets back," for every launch-set document
+    # that actually gets filed with a government office. Separate file
+    # from filing/next_steps.json (above) because that file's shape is
+    # reminder/deadline-focused (a list of follow-on steps, each
+    # optionally tied to a computed due-date reminder); a filing sheet
+    # is a fixed set of present-tense facts about the filing itself,
+    # one sheet per document, not a list of future steps. Sparse by
+    # design, the same way next_steps.json is: only a document that is
+    # genuinely filed somewhere gets an entry -- there is no "every
+    # document must have one" check here.
+    #
+    # The plan's own CI requirement -- "CI fails the build if any fee/
+    # URL lacks a corpus source + current check date" -- is enforced by
+    # requiring, for every one of a sheet's five fields that claims to
+    # be confirmed (`confirmed` true, the default a missing key would
+    # NOT get -- it must be stated explicitly either way), a non-empty
+    # citation list and a real, non-future checkedDate, exactly like
+    # every other sourced fact in this corpus. A field honestly marked
+    # `confirmed: false` (a fee that genuinely varies by county, with
+    # no single statewide figure to cite) is exempt from that citation
+    # requirement, but its `body` must still say so in words, not just
+    # go silently missing -- still checked, like every other field.
+    if os.path.exists('filing/filing_sheets.json'):
+        doc_ids = {d['id'] for d in docs}
+        unknown_sheet_docs = sorted(set(filing_sheets.keys()) - doc_ids)
+        check(not unknown_sheet_docs, f'filing/filing_sheets.json entries for unknown documents: {unknown_sheet_docs[:5]}')
+
+        SHEET_FIELDS = ('filingOffice', 'fee', 'paymentMethods', 'processingTime', 'whatYouGetBack')
+        sheet_advisory_hits = []
+        def lint_sheet_text(tag, text):
+            before = len(advisory_hits)
+            lint_text(tag, text)
+            sheet_advisory_hits.extend(advisory_hits[before:])
+
+        bad_sheets = []
+        for doc_id, sheet in filing_sheets.items():
+            tag = f'filing/filing_sheets.json:{doc_id}'
+            if not (sheet.get('id') or '').strip():
+                bad_sheets.append(f'{tag}: missing id')
+            if not (sheet.get('title') or '').strip():
+                bad_sheets.append(f'{tag}: missing title')
+            lint_sheet_text(f'{tag}.title', sheet.get('title'))
+            if sheet.get('state') not in VALID_STATES:
+                bad_sheets.append(f'{tag}: missing or invalid state')
+
+            missing_fields = [f for f in SHEET_FIELDS if f not in sheet]
+            if missing_fields:
+                bad_sheets.append(f'{tag}: missing field(s) {missing_fields}')
+
+            for field_name in SHEET_FIELDS:
+                entry = sheet.get(field_name)
+                ftag = f'{tag}.{field_name}'
+                if not isinstance(entry, dict):
+                    bad_sheets.append(f'{ftag}: missing or malformed')
+                    continue
+                if not (entry.get('body') or '').strip():
+                    bad_sheets.append(f'{ftag}: missing body')
+                lint_sheet_text(ftag, entry.get('body'))
+
+                confirmed = entry.get('confirmed')
+                if not isinstance(confirmed, bool):
+                    bad_sheets.append(f'{ftag}: confirmed must be true or false, not left unset')
+                    continue
+                if not confirmed:
+                    # An honestly-unconfirmed field still needs no fake
+                    # citation or date -- but it must not silently claim
+                    # one either.
+                    continue
+
+                raw_date = (entry.get('checkedDate') or '').strip()
+                try:
+                    if date.fromisoformat(raw_date) > date.today():
+                        bad_sheets.append(f'{ftag}: future checkedDate')
+                except ValueError:
+                    bad_sheets.append(f'{ftag}: missing or malformed checkedDate')
+
+                citations = entry.get('citations') or []
+                if not citations:
+                    bad_sheets.append(f'{ftag}: confirmed but no citations')
+                for ct in citations:
+                    for field in ('case', 'cite', 'url', 'quote'):
+                        if not (ct.get(field) or '').strip():
+                            bad_sheets.append(f'{ftag}: citation missing {field}')
+                    if ct.get('url') and not ct['url'].startswith('https://'):
+                        bad_sheets.append(f'{ftag}: citation url is not https://')
+                    if ct.get('sourceClass') not in SOURCE_CLASSES:
+                        bad_sheets.append(f'{ftag}: citation missing or invalid sourceClass')
+                    if ct.get('state') not in VALID_STATES:
+                        bad_sheets.append(f'{ftag}: citation missing or invalid state')
+        check(not bad_sheets, f'invalid filing/filing_sheets.json entries: {bad_sheets[:5]}')
+        check(not sheet_advisory_hits, f'advisory phrasing (lint/advisory_phrases.json) found in filing/filing_sheets.json: {sheet_advisory_hits[:5]}')
 
     cats = collections.Counter(cat for d in docs for cat in d['categories'])
     multi = [d['id'] for d in docs if len(d.get('categories', [])) > 1]

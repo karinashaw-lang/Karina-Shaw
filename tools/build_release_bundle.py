@@ -27,6 +27,7 @@ OUT_DOCS = 'supabase/functions/release-document/data/launch_set_documents.json'
 OUT_CLAUSES = 'supabase/functions/release-document/data/launch_set_clauses.json'
 OUT_LEVELS = 'supabase/functions/release-document/data/launch_set_verification_levels.json'
 OUT_META = 'supabase/functions/release-document/data/launch_set_meta.json'
+OUT_FILING_SHEETS = 'supabase/functions/release-document/data/launch_set_filing_sheets.json'
 
 
 def launch_set_ids():
@@ -90,7 +91,20 @@ def build():
         seo_config = {}
     meta_out = {'generated_at': str(date.today()), 'baseUrl': seo_config.get('baseUrl', '')}
 
-    return docs_out, clauses_out, levels_out, meta_out
+    # MVP_BUILD_PLAN.md Step 15.1: "Free in preview; appendix in paid
+    # export." filing/filing_sheets.json is sparse by design (only a
+    # document genuinely filed with a government office has an entry),
+    # so this is simply the subset of it that's also in the launch set
+    # -- same filter as clauses above, scoped the same way for the same
+    # reason (only launch-set documents are published/promoted/sold).
+    try:
+        all_filing_sheets = json.load(open('filing/filing_sheets.json', encoding='utf-8'))
+    except FileNotFoundError:
+        all_filing_sheets = {}
+    sel_filing_sheets = {doc_id: sheet for doc_id, sheet in all_filing_sheets.items() if doc_id in docs_by_id}
+    filing_sheets_out = {'generated_at': str(date.today()), 'filingSheets': sel_filing_sheets}
+
+    return docs_out, clauses_out, levels_out, meta_out, filing_sheets_out
 
 
 def write_stable(path, payload):
@@ -109,8 +123,11 @@ def strip_date(payload):
 
 
 def main():
-    docs_out, clauses_out, levels_out, meta_out = build()
-    outputs = [(OUT_DOCS, docs_out), (OUT_CLAUSES, clauses_out), (OUT_LEVELS, levels_out), (OUT_META, meta_out)]
+    docs_out, clauses_out, levels_out, meta_out, filing_sheets_out = build()
+    outputs = [
+        (OUT_DOCS, docs_out), (OUT_CLAUSES, clauses_out), (OUT_LEVELS, levels_out), (OUT_META, meta_out),
+        (OUT_FILING_SHEETS, filing_sheets_out),
+    ]
     if '--check' in sys.argv[1:]:
         for path, expected in outputs:
             try:
@@ -132,6 +149,7 @@ def main():
     print(f'Wrote {OUT_CLAUSES}: {len(clauses_out["clauses"])} clauses.')
     print(f'Wrote {OUT_LEVELS}: {len(levels_out["levels"])} verification levels.')
     print(f'Wrote {OUT_META}: baseUrl={meta_out["baseUrl"]!r}.')
+    print(f'Wrote {OUT_FILING_SHEETS}: {len(filing_sheets_out["filingSheets"])} filing sheet(s).')
     return 0
 
 

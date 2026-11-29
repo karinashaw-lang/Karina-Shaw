@@ -45,6 +45,7 @@ jobs:
           python3 tests/tools/test_recheck_findings.py -v
           python3 tests/validate_corpus/test_search_data.py -v
           python3 tests/validate_corpus/test_filing_next_steps.py -v
+          python3 tests/validate_corpus/test_filing_sheets.py -v
           python3 tests/tools/test_generate_seo_pages.py -v
           python3 tests/lint/test_copy_lint.py -v
           python3 tests/tools/test_generate_data_inventory.py -v
@@ -214,6 +215,8 @@ jobs:
         run: set -o pipefail; node tests/library/consistency.js | tee consistency.log
       - name: Run filing next_steps.js
         run: set -o pipefail; node tests/filing/next_steps.js | tee filing-next-steps.log
+      - name: Run filing filing_sheets.js
+        run: set -o pipefail; node tests/filing/filing_sheets.js | tee filing-sheets.log
       - name: Run sign_page.js
         run: set -o pipefail; node tests/share/sign_page.js | tee sign-page.log
       - name: Run axe_check.js
@@ -241,6 +244,7 @@ jobs:
             versioning.log
             consistency.log
             filing-next-steps.log
+            filing-sheets.log
             error-reporting.log
           if-no-files-found: warn
 

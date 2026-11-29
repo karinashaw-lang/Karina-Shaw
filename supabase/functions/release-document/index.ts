@@ -28,6 +28,15 @@
 // client-only UI toggle with no server equivalent, same as signature/
 // next-steps above.
 //
+// MVP_BUILD_PLAN.md Step 15.1 ("Filing instruction sheets ... Free in
+// preview; appendix in paid export") is NOT cut: a filing sheet is a
+// plain per-document-id lookup with no live-wizard dependency, so
+// FILING_SHEETS (bundled from filing/filing_sheets.json the same way
+// the launch-set documents/clauses/levels/meta above are) is threaded
+// through buildContent() below and rendered into every format's
+// appendix, so the paid export actually carries what the free preview
+// already shows, not a documented gap like the three above.
+//
 // MVP_FINISH_VERIFY_SHARPEN.md item 1.1's PDF/DOCX-vs-on-screen-preview
 // comparison found this file's rendered output was missing three
 // things the client's own buildPdfDocDefinition()/buildDocxDocument()
@@ -79,17 +88,29 @@ import {
   buildPlainText,
   hashString,
   LEVEL_LABEL,
+  filingSheetFor,
+  FILING_SHEET_LABELS,
 } from '../_shared/document_engine.mjs';
 
 import launchSetDocuments from './data/launch_set_documents.json' with { type: 'json' };
 import launchSetClauses from './data/launch_set_clauses.json' with { type: 'json' };
 import launchSetLevels from './data/launch_set_verification_levels.json' with { type: 'json' };
 import launchSetMeta from './data/launch_set_meta.json' with { type: 'json' };
+import launchSetFilingSheets from './data/launch_set_filing_sheets.json' with { type: 'json' };
 
 const DOCS_BY_ID = new Map(launchSetDocuments.documents.map((d: any) => [d.id, d]));
 const ALL_CLAUSES: any[] = launchSetClauses.clauses;
 const LEVELS: Record<string, string> = launchSetLevels.levels;
 const BASE_URL: string = launchSetMeta.baseUrl || '';
+// MVP_BUILD_PLAN.md Step 15.1: "Free in preview; appendix in paid
+// export." launchSetFilingSheets is the same filing/filing_sheets.json
+// data the free on-screen preview (app.js's renderFilingSheet())
+// already shows, filtered to the launch set and bundled the same way
+// tools/build_release_bundle.py already bundles documents/clauses/
+// levels/meta -- so the paid PDF/DOCX/TXT this function renders
+// carries the identical appendix, not a second, independently-decided
+// copy of it.
+const FILING_SHEETS: Record<string, any> = launchSetFilingSheets.filingSheets || {};
 
 const SUPPORTED_FORMATS = ['pdf', 'docx', 'txt', 'json'] as const;
 type Format = typeof SUPPORTED_FORMATS[number];
@@ -117,6 +138,7 @@ function buildContent(document: any, answers: Record<string, string>) {
     })),
     signature: null,
     nextSteps: [],
+    filingSheet: filingSheetFor(document.id, FILING_SHEETS),
   };
 }
 
@@ -217,6 +239,25 @@ async function renderPdf(content: ReturnType<typeof buildContent>): Promise<Uint
     y -= 6;
   });
 
+  if (content.filingSheet) {
+    writeLines('FILING INSTRUCTIONS', bold, 12, rgb(0, 0, 0), 4);
+    (FILING_SHEET_LABELS as any[]).forEach(([key, label]: [string, string]) => {
+      const entry = (content.filingSheet as any)[key];
+      if (!entry) return;
+      writeLines(label, bold, 10, rgb(0, 0, 0), 2);
+      writeLines(entry.body, regular, 10);
+      if (entry.confirmed) {
+        writeLines(`Checked ${entry.checkedDate}`, italic, 9, rgb(0.17, 0.43, 0.31), 4);
+        (entry.citations || []).forEach((c: any) => {
+          writeLines(`${c.case}, ${c.cite} (${c.url})`, regular, 9.5, rgb(0.1, 0.1, 0.1), 2);
+        });
+      } else {
+        writeLines('Not independently confirmed by this corpus', italic, 9, rgb(0.3, 0.32, 0.27), 4);
+      }
+    });
+    y -= 6;
+  }
+
   writeLines('Groundtruth v1 demo · every citation shown links to a real source, labeled Cited, Verified, or Adversarially checked.', italic, 8, rgb(0.3, 0.32, 0.27));
   if (BASE_URL) {
     writeLines(`Verify this document's sourcing at: ${verifyPageUrl(BASE_URL, content.documentId)}`, italic, 8, rgb(0.3, 0.32, 0.27));
@@ -265,6 +306,24 @@ function buildDocxChildren(content: ReturnType<typeof buildContent>) {
       if (clause.gap) children.push(new Paragraph({ children: [new TextRun(`Known gap: ${clause.gap}`)] }));
     }
   });
+
+  if (content.filingSheet) {
+    children.push(new Paragraph({ text: 'FILING INSTRUCTIONS', heading: HeadingLevel.HEADING_3 }));
+    (FILING_SHEET_LABELS as any[]).forEach(([key, label]: [string, string]) => {
+      const entry = (content.filingSheet as any)[key];
+      if (!entry) return;
+      children.push(new Paragraph({ children: [new TextRun({ text: label, bold: true })] }));
+      children.push(new Paragraph({ children: [new TextRun(entry.body)] }));
+      if (entry.confirmed) {
+        children.push(new Paragraph({ children: [new TextRun({ text: `Checked ${entry.checkedDate}`, italics: true, color: '2B6E4F' })] }));
+        (entry.citations || []).forEach((c: any) => {
+          children.push(new Paragraph({ children: [new TextRun(`${c.case}, ${c.cite} (${c.url})`)] }));
+        });
+      } else {
+        children.push(new Paragraph({ children: [new TextRun({ text: 'Not independently confirmed by this corpus', italics: true, color: GRAY })] }));
+      }
+    });
+  }
 
   children.push(new Paragraph({ children: [new TextRun({ text: 'Groundtruth v1 demo · every citation shown links to a real source, labeled Cited, Verified, or Adversarially checked.', size: 16, color: GRAY })] }));
   if (BASE_URL) {

@@ -166,14 +166,30 @@ export function verifyPageUrl(baseUrl, docId) {
   return base ? `${base}/verify/${docId}.html` : `verify/${docId}.html`;
 }
 
+// MVP_BUILD_PLAN.md Step 15.1: filing/filing_sheets.json is a plain
+// per-document-id lookup -- unlike `nextSteps` below, it needs no live
+// wizard answers (no reminder/date computation at all), so there's no
+// reason for it to share nextSteps's "no server equivalent today" gap.
+// Same shape app.js's own resolveFilingSheet() uses, made
+// parameter-driven (a lookup table in, instead of reading
+// state.filingSheets) the same way every other function in this file
+// is -- see tests/release_document/test_document_engine_parity.js.
+export function filingSheetFor(documentId, filingSheets) {
+  return (filingSheets && filingSheets[documentId]) || null;
+}
+
 // Builds the same content-model shape app.js's buildDocumentContent()
 // does, minus the two pieces that depend on purely client-side state
 // with no server equivalent today: `signature` (drawn/typed, kept in
 // the browser's own library entry, never synced to `agreements`) and
 // `nextSteps` (filing/next_steps.json lookups keyed off live wizard
 // state). Both are left null/empty here, explicitly, rather than
-// guessed at -- release-document's own file says so.
-export function buildDocumentContent(document, clauses, answers, verificationLevels) {
+// guessed at -- release-document's own file says so. `filingSheet` is
+// the one exception: it's resolved from the `filingSheets` lookup
+// table the caller passes in (defaulting to {} so existing callers
+// that don't pass one keep working), the same way `verificationLevels`
+// already is.
+export function buildDocumentContent(document, clauses, answers, verificationLevels, filingSheets = {}) {
   const assembled = assembleDocument(document, clauses, answers);
   const jKey = classifyDocumentJurisdiction(document, clauses);
   return {
@@ -196,6 +212,7 @@ export function buildDocumentContent(document, clauses, answers, verificationLev
     })),
     signature: null,
     nextSteps: [],
+    filingSheet: filingSheetFor(document.id, filingSheets),
   };
 }
 
@@ -259,12 +276,49 @@ function noteTextForResolvedClause(clause) {
   return `${LEVEL_LABEL[clause.level]} — checked ${clause.checkedDate}`;
 }
 
+// Same five labels, same order, as app.js's own FILING_SHEET_LABELS --
+// kept here too (rather than only in app.js) because this file's own
+// buildPlainText() below needs them, and release-document imports this
+// one, not app.js.
+export const FILING_SHEET_LABELS = [
+  ['filingOffice', 'Filing office'],
+  ['fee', 'Fee'],
+  ['paymentMethods', 'Payment methods'],
+  ['processingTime', 'Processing time'],
+  ['whatYouGetBack', 'What you get back'],
+];
+
+// Plain-text lines for a filingSheet -- exact port of app.js's own
+// buildFilingSheetLines(), so the server's .txt/PDF/DOCX appendix and
+// the client's own exports read identically for the same document.
+export function buildFilingSheetLines(sheet) {
+  if (!sheet) return [];
+  const lines = ['FILING INSTRUCTIONS'];
+  FILING_SHEET_LABELS.forEach(([key, label]) => {
+    const entry = sheet[key];
+    if (!entry) return;
+    lines.push(`${label}: ${entry.body}`);
+    if (entry.confirmed) {
+      lines.push(`[checked ${entry.checkedDate}]`);
+      (entry.citations || []).forEach(c => {
+        lines.push(`  ${c.case}, ${c.cite} (${c.url})`);
+      });
+    } else {
+      lines.push('[not independently confirmed by this corpus]');
+    }
+    lines.push('');
+  });
+  return lines;
+}
+
 // A plain-text rendering, used only to compute output_hash and as the
 // server's own .txt export -- same structure as app.js's
 // buildPlainText() for the parts both sides actually have in common
 // (title, preparedFor, clause bodies + citations + gaps). Signature
 // and next-steps sections are omitted for the reason buildDocumentContent
-// above gives.
+// above gives; the filing-sheet appendix (Step 15.1) is included,
+// since -- unlike those two -- it has a real server-side value to
+// render from.
 export function buildPlainText(content) {
   const lines = [];
   lines.push(content.title.toUpperCase());
@@ -291,6 +345,7 @@ export function buildPlainText(content) {
     }
     lines.push('');
   });
+  lines.push(...buildFilingSheetLines(content.filingSheet));
   // MVP_FINISH_VERIFY_SHARPEN.md item 1.6: every export -- client or
   // server-rendered -- carries its documentId and a generated-on date,
   // the same shape app.js's buildPlainText()/buildPdfDocDefinition()/

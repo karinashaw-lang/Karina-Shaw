@@ -1,4 +1,4 @@
-const state = { documents: null, document: null, clauses: null, answers: {}, categoryFilter: null, edits: {}, editedClauseIds: new Set(), currentEntryId: null, jurisdictionByDoc: null, sharedFields: null, wizardSteps: [], wizardStepIndex: 0, wizardReviewing: false, tiers: null, verificationLevels: null, tierFilter: null, tierSortEnabled: false, layTerms: null, searchQuery: '', searchResults: null, intakeFlow: null, intakeCategory: null, intakeStep: 0, intakeAnswers: [], pickerVisibleCount: 0, includeSourcesAppendix: false, nextSteps: null,
+const state = { documents: null, document: null, clauses: null, answers: {}, categoryFilter: null, edits: {}, editedClauseIds: new Set(), currentEntryId: null, jurisdictionByDoc: null, sharedFields: null, wizardSteps: [], wizardStepIndex: 0, wizardReviewing: false, tiers: null, verificationLevels: null, tierFilter: null, tierSortEnabled: false, layTerms: null, searchQuery: '', searchResults: null, intakeFlow: null, intakeCategory: null, intakeStep: 0, intakeAnswers: [], pickerVisibleCount: 0, includeSourcesAppendix: false, nextSteps: null, filingSheets: null,
   // MVP Step 9: which clause's source is currently shown in the
   // desktop sources panel (null = nothing selected yet). Reset every
   // renderOutput() call, same as state.edits/editedClauseIds above.
@@ -1056,7 +1056,7 @@ async function loadSharedFields() {
 }
 
 async function init() {
-  const [docs, clauseData, sharedFields, tiers, verificationLevels, layTerms, intakeFlow, nextSteps, seoConfig, referrals] = await Promise.all([
+  const [docs, clauseData, sharedFields, tiers, verificationLevels, layTerms, intakeFlow, nextSteps, filingSheets, seoConfig, referrals] = await Promise.all([
     fetch('data/documents.json').then(r => r.json()),
     fetch('data/clauses.json').then(r => r.json()),
     loadSharedFields(),
@@ -1071,6 +1071,13 @@ async function init() {
     fetch('search/lay_terms.json').then(r => r.json()).catch(() => ({})),
     fetch('search/intake_flow.json').then(r => r.json()).catch(() => ({})),
     fetch('filing/next_steps.json').then(r => r.json()).catch(() => ({})),
+    // filing/filing_sheets.json (MVP_BUILD_PLAN.md Step 15.1): one
+    // sheet per document that's actually filed with a government
+    // office -- filing office/URL, fee, payment methods, processing
+    // time, what the filer gets back. Same additive-only treatment as
+    // the other filing/search files above: a fetch failure just means
+    // the filing-sheet section never has anything to show.
+    fetch('filing/filing_sheets.json').then(r => r.json()).catch(() => ({})),
     // config/seo.json's baseUrl is "" until the owner picks a real
     // domain (see DECISIONS.md, CA Wedge Plan Step 5/7's own "no price/
     // domain invented" discipline) -- verifyPageUrl() falls back to a
@@ -1092,6 +1099,7 @@ async function init() {
   state.layTerms = layTerms;
   state.intakeFlow = intakeFlow;
   state.nextSteps = nextSteps;
+  state.filingSheets = filingSheets;
   state.seoBaseUrl = seoConfig.baseUrl || '';
   state.referrals = referrals || {};
   buildJurisdictionIndex();
@@ -2762,6 +2770,87 @@ function renderNextSteps() {
   });
 }
 
+// MVP_BUILD_PLAN.md Step 15.1: "Filing instruction sheets ... Free in
+// preview; appendix in paid export." This renders the free-preview
+// half of that sentence -- the same output screen every next-steps
+// badge already renders on, free, before any purchase. The paid-export
+// half (the same content folded into the downloaded PDF/DOCX/TXT
+// appendix) is buildFilingSheetLines()/the PDF and DOCX sections below,
+// and release-document's own server-side renderer.
+const FILING_SHEET_LABELS = [
+  ['filingOffice', 'Filing office'],
+  ['fee', 'Fee'],
+  ['paymentMethods', 'Payment methods'],
+  ['processingTime', 'Processing time'],
+  ['whatYouGetBack', 'What you get back'],
+];
+
+function renderFilingSheet() {
+  const section = document.getElementById('output-filing-sheet');
+  const list = document.getElementById('output-filing-sheet-list');
+  const sheet = buildDocumentContent().filingSheet;
+
+  if (!sheet) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  list.innerHTML = '';
+
+  FILING_SHEET_LABELS.forEach(([key, label]) => {
+    const entry = sheet[key];
+    if (!entry) return;
+
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    list.appendChild(dt);
+
+    const dd = document.createElement('dd');
+    dd.textContent = entry.body;
+    list.appendChild(dd);
+
+    if (!entry.confirmed) {
+      const note = document.createElement('dd');
+      note.className = 'unconfirmed';
+      note.textContent = 'Not independently confirmed by this corpus — see the note above.';
+      list.appendChild(note);
+      return;
+    }
+
+    const details = document.createElement('details');
+    details.className = 'badge verified';
+    const summary = document.createElement('summary');
+    const badgeLabel = document.createElement('span');
+    badgeLabel.className = 'badge-label';
+    badgeLabel.textContent = `Sourced · checked ${entry.checkedDate}`;
+    summary.appendChild(badgeLabel);
+    const chev = document.createElement('span');
+    chev.className = 'chev';
+    chev.textContent = '▸';
+    chev.setAttribute('aria-hidden', 'true');
+    summary.appendChild(chev);
+    details.appendChild(summary);
+    const detail = document.createElement('div');
+    detail.className = 'detail';
+    (entry.citations || []).forEach(c => {
+      const srcLine = document.createElement('p');
+      srcLine.className = 'src-line';
+      const link = document.createElement('a');
+      link.href = c.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = `${c.case} — ${c.cite}`;
+      srcLine.appendChild(link);
+      detail.appendChild(srcLine);
+    });
+    details.appendChild(detail);
+    const ddBadge = document.createElement('dd');
+    ddBadge.className = 'badge';
+    ddBadge.appendChild(details);
+    list.appendChild(ddBadge);
+  });
+}
+
 // CA Wedge Plan Step 10: the same tier pill and per-clause badges
 // already shown on a picker card are the whole "show your work"
 // differentiator this product is built around — but until now they
@@ -2911,6 +3000,7 @@ function renderOutput() {
 
   renderSignatureSection();
   renderNextSteps();
+  renderFilingSheet();
   renderRelatedDocuments();
   renderReferralLinks();
 }
@@ -3258,6 +3348,21 @@ function resolveNextSteps(doc, answers) {
   });
 }
 
+// filing/filing_sheets.json (MVP_BUILD_PLAN.md Step 15.1) is keyed by
+// document id too, and just as sparse -- only a document that's
+// actually filed with a government office has an entry. Unlike a
+// next-steps entry, a filing sheet has no `reminder`/live-answer
+// dependency at all: it's a fixed set of present-tense facts about the
+// filing itself (office/URL, fee, payment methods, processing time,
+// what the filer gets back), so this is a plain lookup, not a
+// per-answer computation -- the same reason document_engine.mjs (the
+// shared server engine) can resolve it too, unlike `nextSteps`, which
+// that file documents as left out because it needs live wizard state
+// the server doesn't have.
+function resolveFilingSheet(doc) {
+  return (state.filingSheets && state.filingSheets[doc.id]) || null;
+}
+
 function formatIcsDate(d) {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 }
@@ -3319,6 +3424,7 @@ function buildDocumentContent() {
     }),
     signature: signedEntry ? signedEntry.signature || null : null,
     nextSteps: resolveNextSteps(state.document, state.answers),
+    filingSheet: resolveFilingSheet(state.document),
   };
 }
 
@@ -3333,6 +3439,13 @@ function buildDocumentContent() {
 // the kind of invented content this project doesn't do. The signed
 // document's actual clause text and citations -- the part that
 // matters for a certificate -- are complete either way.
+//
+// filingSheet is the one exception that IS safely recomputed here:
+// unlike the three above, it depends on nothing but the document id
+// (filing/filing_sheets.json is a plain per-id lookup, not derived from
+// live clauseOrder/fields/answers), and snapshot.documentId is exactly
+// what a frozen snapshot already carries -- so showing it on a shared/
+// signed copy is real data, not a guess.
 function buildDocumentContentFromSnapshot(snapshot) {
   return {
     title: snapshot.title,
@@ -3340,6 +3453,7 @@ function buildDocumentContentFromSnapshot(snapshot) {
     preparedFor: '',
     jurisdictionNotice: null,
     conditional: [],
+    filingSheet: resolveFilingSheet({ id: snapshot.documentId }),
     clauses: (snapshot.clauseSnapshots || []).map(snap => ({
       id: snap.id,
       title: snap.title,
@@ -3372,6 +3486,37 @@ function buildSourcesAppendix(content) {
       level: clauseLevel(c),
       citations: c.citations,
     }));
+}
+
+// ---------- filing instructions appendix (MVP_BUILD_PLAN.md Step 15.1) ----------
+// Plain-text lines for content.filingSheet, shared by buildPlainText()
+// below and by the PDF/DOCX builders further down -- one source of
+// line-wording for "filing office / fee / payment methods / processing
+// time / what you get back," each with its own checked-date and
+// citations, rather than three independently hand-maintained copies.
+// Unlike the sources appendix above, this is never gated by a toggle:
+// a filing sheet that exists for this document always appears in every
+// export's appendix, the same way the next-steps section above always
+// does -- "Free in preview; appendix in paid export" per the plan, not
+// an opt-in extra.
+function buildFilingSheetLines(sheet) {
+  if (!sheet) return [];
+  const lines = ['FILING INSTRUCTIONS'];
+  FILING_SHEET_LABELS.forEach(([key, label]) => {
+    const entry = sheet[key];
+    if (!entry) return;
+    lines.push(`${label}: ${entry.body}`);
+    if (entry.confirmed) {
+      lines.push(`[checked ${entry.checkedDate}]`);
+      (entry.citations || []).forEach(c => {
+        lines.push(`  ${c.case}, ${c.cite} (${c.url})`);
+      });
+    } else {
+      lines.push('[not independently confirmed by this corpus]');
+    }
+    lines.push('');
+  });
+  return lines;
 }
 
 // Builds a readable plain-text export of the assembled document,
@@ -3438,6 +3583,8 @@ function buildPlainText() {
       lines.push('');
     });
   }
+
+  lines.push(...buildFilingSheetLines(content.filingSheet));
 
   if (state.includeSourcesAppendix) {
     const appendix = buildSourcesAppendix(content);
@@ -3592,6 +3739,24 @@ function buildPdfDocDefinition(content = buildDocumentContent(), certificate = n
     });
   }
 
+  if (content.filingSheet) {
+    body.push({ text: 'FILING INSTRUCTIONS', style: 'sectionLabel', margin: [0, 22, 0, 8] });
+    FILING_SHEET_LABELS.forEach(([key, label]) => {
+      const entry = content.filingSheet[key];
+      if (!entry) return;
+      body.push({ text: sanitizeForPdf(label), style: 'appendixClauseLabel', margin: [0, 8, 0, 2] });
+      body.push({ text: sanitizeForPdf(entry.body), style: 'clauseBody' });
+      if (entry.confirmed) {
+        body.push({ text: `Checked ${entry.checkedDate}`, style: 'verificationNote', margin: [0, 3, 0, 0] });
+        (entry.citations || []).forEach(c => {
+          body.push({ text: sanitizeForPdf(`${c.case}, ${c.cite} (${c.url})`), style: 'citeLine' });
+        });
+      } else {
+        body.push({ text: 'Not independently confirmed by this corpus', style: 'verificationNote', margin: [0, 3, 0, 0] });
+      }
+    });
+  }
+
   if (state.includeSourcesAppendix) {
     const appendix = buildSourcesAppendix(content);
     if (appendix.length) {
@@ -3733,6 +3898,22 @@ function buildDocxDocument(content = buildDocumentContent()) {
           reminderText = `${step.reminder.label}: not shown — "${step.reminder.fieldLabel}" wasn't entered above.`;
         }
         children.push(new Paragraph({ children: [new TextRun({ text: reminderText, color: GRAY })] }));
+      }
+    });
+  }
+
+  if (content.filingSheet) {
+    children.push(new Paragraph({ text: 'FILING INSTRUCTIONS', heading: HeadingLevel.HEADING_2 }));
+    FILING_SHEET_LABELS.forEach(([key, label]) => {
+      const entry = content.filingSheet[key];
+      if (!entry) return;
+      children.push(new Paragraph({ children: [new TextRun({ text: label, bold: true })] }));
+      children.push(new Paragraph({ children: [new TextRun(entry.body)] }));
+      if (entry.confirmed) {
+        children.push(new Paragraph({ children: [new TextRun({ text: `Checked ${entry.checkedDate}`, italics: true, color: '2B6E4F' })] }));
+        pushCitations(entry.citations);
+      } else {
+        children.push(new Paragraph({ children: [new TextRun({ text: 'Not independently confirmed by this corpus', italics: true, color: GRAY })] }));
       }
     });
   }
