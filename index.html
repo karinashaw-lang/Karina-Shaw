@@ -23,6 +23,7 @@
       <nav class="topbar-right" aria-label="Main">
         <button type="button" class="topbar-link-btn" id="inbox-link">Inbox</button>
         <button type="button" class="topbar-link-btn" id="relationships-link">Relationships</button>
+        <button type="button" class="topbar-link-btn" id="dashboard-link">Dashboard</button>
         <button type="button" class="topbar-link-btn" id="library-link">My Documents<span id="library-count"></span><span id="library-alert-count" class="library-alert-count" hidden></span></button>
         <button type="button" class="topbar-link-btn" id="incoming-link">Read a contract</button>
         <button type="button" class="topbar-link-btn" id="intake-link">Which document do I need?</button>
@@ -192,6 +193,15 @@
       <div id="intake-results" class="intake-results" hidden></div>
     </section>
 
+    <section id="screen-dashboard" class="screen">
+      <h1 tabindex="-1">Dashboard</h1>
+      <p class="lede">Everything below comes from your own saved documents and settings on this device, plus anything you've turned on in Account — nothing here is a general update about the law.</p>
+      <div id="dashboard-content"></div>
+      <div class="actions">
+        <button type="button" class="secondary" id="dashboard-back">Back</button>
+      </div>
+    </section>
+
     <section id="screen-account" class="screen">
       <h1 tabindex="-1">Account</h1>
       <p class="lede">Signing in is optional. Nothing about generating or saving a document requires it — this only adds syncing your saved documents to other devices.</p>
@@ -262,5 +272,12 @@
   <script src="config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="account.js"></script>
+  <!-- Dashboard screen (MVP_BUILD_PLAN.md Step 18): a thin render layer
+       over data app.js/account.js already load and compute (the
+       document library, detectDrift(), SoI reminder opt-ins) -- see
+       dashboard.js's own header comment for why this is a screen here
+       rather than a separate page. Loaded last since it only reads
+       state/accountState set up by the two scripts above it. -->
+  <script src="dashboard.js"></script>
 </body>
 </html>

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Tests for lint/copy_lint.py (Phase 9.5, widened by MVP_BUILD_PLAN.md
-Step 19A.1): the app's own UI copy -- index.html, sign.html, app.js,
-account.js, sign.js, trust.html, methodology.html, changelog.html, the
-review-request email generator, and the SEO/verify page generators --
-must not contain a banned advisory or enforcement-claim phrase. Builds
-a disposable directory with synthetic stand-ins for the scanned files
+Step 19A.1, and by Step 18's dashboard.js): the app's own UI copy --
+index.html, sign.html, app.js, account.js, sign.js, trust.html,
+methodology.html, changelog.html, dashboard.js, the review-request
+email generator, and the SEO/verify page generators -- must not
+contain a banned advisory or enforcement-claim phrase. Builds a
+disposable directory with synthetic stand-ins for the scanned files
 plus a real copy of both phrase lists, rather than mutating the real
 app files.
 
@@ -27,6 +28,7 @@ SCAN_FILES = [
     'methodology.html', 'changelog.html',
     'supabase/functions/send-review-requests/index.ts',
     'tools/generate_seo_pages.py', 'tools/generate_verify_pages.py',
+    'dashboard.js',
 ]
 
 
@@ -129,6 +131,14 @@ class CopyLintTests(unittest.TestCase):
         })
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn('generate_seo_pages.py', r.stderr)
+
+    def test_dashboard_js_is_scanned(self):
+        # MVP_BUILD_PLAN.md Step 18: dashboard.js renders real
+        # user-facing prose (health line, deadlines, "New client"), the
+        # same in-scope reasoning as account.js/app.js.
+        r = self.run_with({'dashboard.js': "el.textContent = 'You should file this soon.';"})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('dashboard.js', r.stderr)
 
     def test_protect_your_rights_phrase_caught(self):
         # MVP_BUILD_PLAN.md Step 19A point 1(c)'s banned-word list.

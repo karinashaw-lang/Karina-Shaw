@@ -66,6 +66,12 @@ SCAN_FILES = [
     'methodology.html', 'changelog.html',
     'supabase/functions/send-review-requests/index.ts',
     'tools/generate_seo_pages.py', 'tools/generate_verify_pages.py',
+    # Step 18: dashboard.js renders real user-facing prose (the health
+    # line, the upcoming-deadlines list, the "New client" action) --
+    # same in-scope reasoning as account.js/app.js above, not a new
+    # exception. The dashboard screen's markup itself lives in
+    # index.html, already in this list.
+    'dashboard.js',
 ]
 
 

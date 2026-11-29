@@ -9,7 +9,7 @@
 // log, the same reasoning tests/pdf/pdf_golden.js etc. already got
 // their own files instead of being folded into regression.js.
 //
-// Runs every one of the app's 9 screens, reached the same way a real
+// Runs every one of the app's 10 screens, reached the same way a real
 // visitor reaches them (clicking the real nav links, going through
 // the real wizard for a document), under both light and dark theme
 // (this app has a real prefers-color-scheme dark mode — see
@@ -100,6 +100,13 @@ async function forEachTheme(page, fn) {
   await page.click('#account-link');
   await forEachTheme(page, async theme => { await scan(page, `screen-account (${theme})`); });
 
+  // MVP_BUILD_PLAN.md Step 18: scanned here with an empty library (the
+  // honest-empty-state markup) and again below, after the 50-document
+  // sample has populated the library for real, so both of this
+  // screen's real states get checked rather than just one.
+  await page.click('#dashboard-link');
+  await forEachTheme(page, async theme => { await scan(page, `screen-dashboard, empty (${theme})`); });
+
   // wizard + output need a real document walked through, not just a click
   const docIds = await page.evaluate(() => state.documents.map(d => d.id));
   const firstDocId = docIds[0];
@@ -137,6 +144,13 @@ async function forEachTheme(page, fn) {
     if (!reached) { failures.push(`${docId}: never reached the output screen (not an axe finding, but can't be scanned)`); continue; }
     await scan(page, `screen-output: ${docId}`);
   }
+
+  // MVP_BUILD_PLAN.md Step 18, second half: the sample loop above just
+  // populated the library for real (each submit ran the real
+  // addToLibrary()) -- scan the dashboard again now that it has actual
+  // document rows to render, not just the empty state checked earlier.
+  await page.click('#dashboard-link');
+  await forEachTheme(page, async theme => { await scan(page, `screen-dashboard, populated (${theme})`); });
 
   // ---- Phase 9.5: the new standalone legal-notice pages, plus
   // CA Wedge Plan Step 18's trust.html (not a legal-notice page, but
