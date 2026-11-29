@@ -4,7 +4,7 @@
 Exits non-zero and names the first failure. Everything here has caught a
 real defect at least once during corpus expansion.
 """
-import json, re, sys, os, collections, itertools, random
+import json, re, sys, os, collections, itertools, random, hashlib
 from datetime import date
 
 AUTH = ['id', 'title', 'kind', 'status', 'checkedDate', 'body', 'gap', 'citations', 'state']
@@ -755,6 +755,53 @@ def main():
                         bad_filing.append(f'{tag}: reminder missing label')
         check(not bad_filing, f'invalid filing/next_steps.json entries: {bad_filing[:5]}')
         check(not filing_advisory_hits, f'advisory phrasing (lint/advisory_phrases.json) found in filing/next_steps.json: {filing_advisory_hits[:5]}')
+
+    # MVP_BUILD_PLAN.md STEP 15.3: "the form version carries a check
+    # date" -- the same discipline every other sourced fact in this
+    # corpus already carries (checkedDate above). forms/<FORM-ID>/
+    # SOURCE.json is where a fetched official government PDF's own
+    # provenance lives (see forms/SC-100/SOURCE.json: the real
+    # courts.ca.gov URL, the date it was fetched/checked, and the
+    # revision line printed on the form itself) -- generic over
+    # whatever forms/ subdirectories exist, not hardcoded to SC-100,
+    # so the next official form this project fills gets the same check
+    # for free.
+    forms_dir = 'forms'
+    if os.path.isdir(forms_dir):
+        bad_forms = []
+        for form_id in sorted(os.listdir(forms_dir)):
+            source_path = os.path.join(forms_dir, form_id, 'SOURCE.json')
+            if not os.path.isfile(source_path):
+                continue
+            source = json.load(open(source_path, encoding='utf-8'))
+            tag = source_path
+            if not (source.get('sourceUrl') or '').startswith('https://courts.ca.gov/'):
+                bad_forms.append(f'{tag}: sourceUrl is missing or not a courts.ca.gov URL')
+            raw_date = (source.get('checkDate') or '').strip()
+            try:
+                if date.fromisoformat(raw_date) > date.today():
+                    bad_forms.append(f'{tag}: future checkDate')
+            except ValueError:
+                bad_forms.append(f'{tag}: missing or malformed checkDate')
+            if not (source.get('formRevision') or '').strip():
+                bad_forms.append(f'{tag}: missing formRevision')
+            # Each recorded file's hash is re-checked against the real
+            # bytes on disk -- catches the PDF being silently swapped
+            # (or edited) without SOURCE.json's provenance being
+            # updated to match, the same "data and its own source
+            # record can't silently drift apart" rule the rest of this
+            # script enforces for clauses/citations.
+            for fname, info in (source.get('files') or {}).items():
+                fpath = os.path.join(forms_dir, form_id, fname)
+                if not os.path.isfile(fpath):
+                    bad_forms.append(f'{tag}: files entry {fname!r} does not exist at {fpath}')
+                    continue
+                expected_sha = info.get('sha256') if isinstance(info, dict) else None
+                if expected_sha:
+                    actual_sha = hashlib.sha256(open(fpath, 'rb').read()).hexdigest()
+                    if actual_sha != expected_sha:
+                        bad_forms.append(f'{tag}: {fname} sha256 does not match the file on disk (changed since recorded)')
+        check(not bad_forms, f'invalid forms/*/SOURCE.json entries: {bad_forms[:5]}')
 
     cats = collections.Counter(cat for d in docs for cat in d['categories'])
     multi = [d['id'] for d in docs if len(d.get('categories', [])) > 1]
