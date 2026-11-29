@@ -31,9 +31,41 @@ create table if not exists public.agreements (
   document_id text not null,
   title text not null,
   answers jsonb not null default '{}'::jsonb,
+  -- Added 2026-11-29 for MVP Step 12.1 (drift alert email). A COMPACT
+  -- per-clause fingerprint of what this agreement was last generated
+  -- from -- just [{id, checkedDate, status}] per clause actually used,
+  -- not full clause bodies -- so the send-drift-alerts edge function
+  -- (supabase/functions/send-drift-alerts) can tell whether the live
+  -- corpus has moved since, without the app ever being open. The
+  -- richer clauseSnapshots with full bodies (needed for the client's
+  -- own word-level diff) stay client-side only, in the browser's
+  -- localStorage library entry; this column only needs enough to
+  -- detect THAT a clause changed, mirroring the same split audit_log
+  -- already draws between clause_ids and clause_checked_dates.
+  -- drift_alert_opted_in is whether this agreement's owner asked to be
+  -- emailed when that happens (set from the account/library UI, off
+  -- by default); last_drift_alert_hash is a fingerprint of the most
+  -- recent drift that function has already sent an email about, so the
+  -- same change is never re-sent, while a later, different change
+  -- still is -- see that function's own header comment.
+  clause_snapshot jsonb not null default '[]'::jsonb,
+  drift_alert_opted_in boolean not null default false,
+  last_drift_alert_hash text,
   generated_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- NOTE: the three columns above (clause_snapshot, drift_alert_opted_in,
+-- last_drift_alert_hash) are new as of 2026-11-29. `create table if not
+-- exists` only runs for a brand-new project -- an already-provisioned
+-- project that ran this file before that date needs these added by
+-- hand, the same as any other schema.sql change (never applied here
+-- against any live/staging project):
+--
+--   alter table public.agreements
+--     add column if not exists clause_snapshot jsonb not null default '[]'::jsonb,
+--     add column if not exists drift_alert_opted_in boolean not null default false,
+--     add column if not exists last_drift_alert_hash text;
 
 create index if not exists agreements_user_id_idx on public.agreements(user_id);
 
