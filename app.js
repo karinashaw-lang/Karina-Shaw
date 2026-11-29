@@ -618,6 +618,71 @@ function viewLibraryEntry(entry) {
   showScreen('screen-output');
 }
 
+// ---------- "new client" repeat action (MVP_BUILD_PLAN.md Step 18.2) ----------
+// "From any previously purchased document (NDA, service agreement,
+// contractor agreement), one tap starts a fresh copy pre-filled with
+// everything except client-specific fields." Scoped to exactly the
+// three documents the step names, by their real data/documents.json
+// ids -- not every document with a counterparty name, and never
+// guessed for a document whose fields don't make the distinction
+// obvious (per the step's own "it's fine to blank only the
+// clearly-client-specific ones" allowance).
+//
+// Which field is "client-specific" vs. "your own, reusable" depends on
+// which side of the agreement is the one repeatedly using this tool to
+// deal with different counterparties, not on the field's literal
+// id/label alone:
+//   - independent_contractor / nda: companyName is the one business
+//     issuing the contract/NDA over and over (reused); employeeName
+//     (labeled "Contractor name" / "Recipient name") is whoever is on
+//     the other side of *this* particular one (blanked).
+//   - freelance_service_agreement: the plan's own framing is "a
+//     freelancer's next contract" -- contractorName is the freelancer
+//     themselves (reused, and the one field here with a sharedFieldId);
+//     hiringPartyName ("Hiring party's name") is the new client each
+//     time (blanked).
+// scopeOfWork/paymentTerms/workDescription/contractPrice/
+// paymentSchedule/terminationNoticeDays/dateSigned are engagement
+// details, not client-identifying fields, so they're left as a
+// starting point to edit rather than blanked or guessed at.
+const NEW_CLIENT_ELIGIBLE_FIELDS = {
+  independent_contractor: ['employeeName'],
+  nda: ['employeeName'],
+  freelance_service_agreement: ['hiringPartyName'],
+};
+
+function newClientEligibleFields(documentId) {
+  return NEW_CLIENT_ELIGIBLE_FIELDS[documentId] || null;
+}
+
+// Pure (no DOM) so it's exercised directly by both the dashboard's
+// click handler and tests/dashboard/new_client.js, rather than
+// reimplemented in either place.
+function blankClientFields(documentId, answers) {
+  const fields = newClientEligibleFields(documentId);
+  const next = { ...(answers || {}) };
+  if (!fields) return next;
+  fields.forEach(id => { next[id] = ''; });
+  return next;
+}
+
+// Starts a fresh wizard run for the same document, seeded with this
+// entry's answers minus its client-specific fields -- the exact same
+// state.document/state.answers + renderWizard()/showScreen() sequence
+// every other "start this document" entry point in this file already
+// uses (see the picker card's own click handler), so the resulting
+// wizard behaves identically to opening the document fresh: required
+// fields left blank still have to be filled in before submitting.
+function startNewClientCopy(entry) {
+  const doc = state.documents.find(d => d.id === entry.documentId);
+  if (!doc || !newClientEligibleFields(entry.documentId)) return false;
+  state.document = doc;
+  state.answers = blankClientFields(entry.documentId, entry.answers);
+  renderWizard();
+  showScreen('screen-wizard');
+  return true;
+}
+
 // ---------- signature ----------
 // A plain, honest capture — draw with a mouse or finger (Pointer
 // Events cover both without separate code paths) or just type a name

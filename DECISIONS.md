@@ -8161,3 +8161,97 @@ this change's gates were. No `deno` binary in this sandbox to
 typecheck either edge function directly, so both were reviewed by
 hand against their own prior, already-proven shape instead, the same
 disclaimer every edge function change this session has made.
+## 2026-11-29 — MVP_BUILD_PLAN.md Step 18: dashboard built as a screen in index.html, not a separate dashboard.html
+
+**Ambiguity:** the step's own text ("/dashboard: your documents...")
+and its mention of a nav link read as "a new standalone page, the way
+`sign.html` is." But `account.js`/`account.html` -- the template the
+step itself points to -- turned out not to be a separate page at all:
+`screen-account` is a `<section>` inside `index.html`, same as
+`screen-library`/`screen-inbox`/`screen-relationships`. There is no
+`account.html` to copy.
+
+**What was tried / considered:** a genuinely standalone `dashboard.html`
+(the `sign.html` pattern), fetching its own copy of
+`data/documents.json` + `data/clauses.json` the way `app.js`'s `init()`
+does, so it could call the real `detectDrift()` against a live corpus
+without loading the rest of the app.
+
+**Why that was rejected:** `data/clauses.json` is ~21MB. `app.js`
+already pays that cost once, on `index.html`, for the picker/wizard/
+output screens -- a second, standalone page would pay it again, on a
+page the plan itself wants opened often ("New client? Open the app.").
+That's a real, avoidable performance-budget regression for exactly the
+page meant to drive repeat visits, not a style preference.
+
+**Decision (most conservative = reuse what's already proven, not
+duplicate it): built `screen-dashboard` as a screen inside `index.html`**,
+with its own `dashboard.js` (loaded after `app.js`/`account.js`, mirroring
+how `account.js` extends this same single-page app rather than being its
+own page) and a `dashboard-link` nav button next to the existing
+`account-link`/`library-link` ones. This is the same structural pattern
+`account.js` already established for exactly this kind of feature
+(reads `app.js`'s `state` + its own `accountState`), not a new one.
+Logged here, per Global Rule 13, rather than silently departing from the
+step's literal wording.
+
+**Reused directly, not reimplemented:** `loadLibrary()` and
+`detectDrift()` (both app.js) for "your documents" and its health
+line -- the dashboard calls `detectDrift(entry)` the exact same way
+`renderDriftBanner()`/`updateLibraryCount()` already do; the full diff
+and the one-click "Regenerate" control stay on My Documents
+(`renderLibrary()`/`renderDriftBanner()`) rather than being rebuilt a
+second time -- the dashboard links there instead. `previewSoiInitialDueDate()`
+(account.js) for "upcoming deadlines," reading back `soi_reminder_optins`
+rows the existing SoI reminder opt-in control already writes -- no new
+date math.
+
+**"New client" field-blanking (Step 18.2), per document:** scoped to
+exactly the three documents the step names by their real
+`data/documents.json` ids -- `independent_contractor`, `nda`,
+`freelance_service_agreement` -- added as `NEW_CLIENT_ELIGIBLE_FIELDS`
+in `app.js`. Which field is "client-specific" depends on which side of
+the agreement is the one repeatedly using this tool across different
+counterparties, not the field's literal id/label alone:
+`independent_contractor`/`nda` both have `companyName` (the business
+issuing the contract/NDA, reused) and `employeeName` (labeled
+"Contractor name"/"Recipient name" -- the counterparty in *this*
+agreement, blanked). `freelance_service_agreement` has no `companyName`
+field at all; the step's own framing ("a freelancer's next contract")
+makes `contractorName` (the freelancer, the one field here with a
+`sharedFieldId`) the reused party and `hiringPartyName` ("Hiring
+party's name" -- the new client) the one blanked. Engagement-detail
+fields (`scopeOfWork`, `paymentTerms`, `workDescription`,
+`contractPrice`, `paymentSchedule`, `terminationNoticeDays`,
+`dateSigned`) are left as a starting point to edit, per the step's own
+"it's fine to blank only the clearly-client-specific ones ... rather
+than guessing" allowance, rather than guessed at.
+
+**No account required for "Your documents" or "New client":** both run
+entirely on `loadLibrary()`/`state`, the same "works with no account,
+from local data" the existing library already follows -- a document's
+local library entry is created on generation (`addToLibrary()`, called
+unconditionally from the wizard's submit handler), not gated on a
+purchase, so there's no real "signed-in + entitled" distinction to gate
+this specific action on. "Upcoming deadlines" does require sign-in --
+SoI reminder opt-ins exist only in Supabase -- consistent with Global
+Rule 2's existing line between free local use and cloud-synced
+features.
+
+**Verification:** `python3 tools/validate_corpus.py`,
+`python3 tools/merge_guard.py`, `node tools/regression.js`,
+`python3 lint/copy_lint.py` (added `dashboard.js` to `SCAN_FILES`, and
+to `tests/lint/test_copy_lint.py`'s own mirrored list + a new scan
+test), `node tests/golden/golden.js` (747/747), `node tests/library/
+versioning.js` (23/23, untouched), `node tests/library/consistency.js`
+(9/9, untouched), `node tests/accessibility/axe_check.js` (added two
+`screen-dashboard` scans -- empty-state and, after the existing
+50-document sample populates the library for real, populated-state --
+0 serious/critical violations across all 10 screens + 50 documents,
+both themes), `node tests/performance/performance_budget.js` (still
+well under every budget: 6.0MB/20MB transfer, 2.2s/8s time-to-
+interactive), and the new focused test `node tests/dashboard/
+new_client.js` (24/24: eligibility and field-blanking for all three
+documents and one ineligible control, `startNewClientCopy()`'s
+screen/state side effects, and the dashboard's own "New client" button
+clicked end to end in a real DOM) all pass.
