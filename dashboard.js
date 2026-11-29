@@ -252,12 +252,316 @@ function renderUpcomingDeadlines(container) {
     });
 }
 
+// ---------- "Upcoming dates from your documents": Step 18B's expiry radar ----------
+// Distinct from "Upcoming deadlines" above (renderUpcomingDeadlines) --
+// that section is the LAW-BASED Statement of Information due window,
+// computed from a formation date (soi_reminder.mjs's 90-day rule).
+// This section is the OTHER kind of date MVP_BUILD_PLAN.md Step 18B
+// asks for: a date the user themselves typed into a saved document's
+// own field (a lease/sublease end date, a loan's maturity date, a
+// HIPAA authorization's expiration date) -- "used as-is and labeled
+// user-supplied" (Step 18B.4), never treated as independently
+// verified. The two sections read from two different, non-overlapping
+// sources (soi_reminder_optins vs. expiry_radar_optins) and cover two
+// disjoint field lists by construction, so the same deadline is never
+// shown in both -- see EXPIRY_LIKE_DATE_FIELDS' own comment and
+// tests/dashboard/expiry_radar.js for the check that proves it.
+//
+// EXPIRY_LIKE_DATE_FIELDS here is a small inline copy of the
+// authoritative registry in
+// supabase/functions/_shared/expiry_radar.mjs (same "account.js keeps
+// its own small inline copy of the SoI preview math, soi_reminder.mjs
+// is the one real computation" convention already established on this
+// screen -- there's no bundler on this plain-<script> page to import
+// that ESM module through). See that file's own header for exactly
+// which launch-set "type": "date" fields were considered and why each
+// one left out (dateSigned, historical-event dates, a notice's own
+// short-fuse response deadline, articlesFiledDate/statementFiledDate)
+// isn't expiry-like.
+const EXPIRY_LIKE_DATE_FIELDS = Object.freeze([
+  Object.freeze({ documentId: 'residential_lease', fieldId: 'leaseEndDate', label: 'Lease end date' }),
+  Object.freeze({ documentId: 'commercial_lease', fieldId: 'leaseEndDate', label: 'Lease end date' }),
+  Object.freeze({ documentId: 'sublease_agreement', fieldId: 'subleaseEndDate', label: 'Sublease end date' }),
+  Object.freeze({ documentId: 'deed_of_trust_promissory_note', fieldId: 'maturityDate', label: 'Loan maturity date' }),
+  Object.freeze({ documentId: 'hipaa_authorization', fieldId: 'expirationDate', label: 'Authorization expiration date' }),
+]);
+
+// Pure (no DOM) -- the one place this screen's own render function and
+// a future test of just this file could both reach it, same
+// "exercised directly, not reimplemented" discipline
+// newClientEligibleFields()'s own comment describes. Mirrors
+// expiry_radar.mjs's detectExpiryDates() exactly; that file is the
+// one with the real test coverage (tests/dashboard/expiry_radar.js),
+// since it's importable directly in plain Node and this inline copy
+// isn't.
+function detectExpiryRadarDates(entries) {
+  const out = [];
+  (entries || []).forEach(entry => {
+    EXPIRY_LIKE_DATE_FIELDS
+      .filter(f => f.documentId === entry.documentId)
+      .forEach(fieldDef => {
+        const raw = entry.answers && entry.answers[fieldDef.fieldId];
+        if (!raw) return;
+        const parsed = new Date(raw);
+        if (isNaN(parsed.getTime())) return;
+        out.push({ entry, fieldId: fieldDef.fieldId, label: fieldDef.label, targetDateStr: raw, targetDate: parsed });
+      });
+  });
+  return out;
+}
+
+// A small preview of the 60/30/7-day reminder windows, same "preview
+// only, not the authoritative send-time computation" role
+// previewSoiInitialDueDate() (account.js) plays for the SoI section --
+// the real computation send-expiry-reminders actually sends from is
+// supabase/functions/_shared/expiry_radar.mjs's
+// computeExpiryReminderDates(), covered by tests/dashboard/expiry_radar.js.
+function expiryRadarReminderPreview(targetDate) {
+  const days = [60, 30, 7].map(n => {
+    const d = new Date(targetDate.getTime());
+    d.setDate(d.getDate() - n);
+    return d;
+  });
+  return { reminder60Date: days[0], reminder30Date: days[1], reminder7Date: days[2] };
+}
+
+function renderExpiryRadar(container) {
+  const section = document.createElement('div');
+
+  const heading = document.createElement('h2');
+  heading.className = 'section-heading';
+  heading.textContent = 'Upcoming dates from your documents';
+  section.appendChild(heading);
+
+  const desc = document.createElement('p');
+  desc.className = 'lede';
+  desc.textContent = 'Dates you entered while filling out a saved document — a lease or sublease end date, a loan’s maturity date, an authorization’s expiration date. These are exactly what you typed in; Groundtruth hasn’t independently verified them. (The Statement of Information date above is a separate, law-based deadline, not one of these.)';
+  section.appendChild(desc);
+
+  const entries = loadLibrary();
+  const now = Date.now();
+  const detected = detectExpiryRadarDates(entries)
+    .filter(d => d.targetDate.getTime() >= now)
+    .sort((a, b) => a.targetDate - b.targetDate);
+
+  if (detected.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'library-empty';
+    empty.textContent = 'No upcoming dates detected in your saved documents yet.';
+    section.appendChild(empty);
+    container.appendChild(section);
+    return;
+  }
+
+  const listEl = document.createElement('div');
+  section.appendChild(listEl);
+  container.appendChild(section);
+
+  // Opt-in reminders need a cloud row to opt in on (expiry_radar_optins
+  // references public.agreements), same gate renderDriftAlertToggles()
+  // already applies to its own per-agreement opt-in -- signed in AND
+  // this document actually entitled to sync. Facts about the dates
+  // themselves render regardless (see the `detected` list built above,
+  // which needs neither), same "works with no account" split as the
+  // rest of this screen's header comment describes.
+  let optinsByKey = new Map();
+  const loadOptins = (accountState.configured && accountState.session)
+    ? accountState.client
+        .from('expiry_radar_optins')
+        .select('agreement_id, field_id, reminder_email, unsubscribed_at')
+        .eq('user_id', accountState.session.user.id)
+        .then(({ data, error }) => {
+          if (error) { console.error('Groundtruth: could not load expiry radar opt-ins', error); return; }
+          optinsByKey = new Map((data || []).map(r => [`${r.agreement_id}:${r.field_id}`, r]));
+        })
+    : Promise.resolve();
+
+  loadOptins.then(() => {
+    listEl.innerHTML = '';
+    detected.forEach(({ entry, fieldId, label, targetDateStr, targetDate }) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'library-entry';
+
+      const row = document.createElement('div');
+      row.className = 'library-row';
+
+      const info = document.createElement('div');
+      const titleEl = document.createElement('div');
+      titleEl.className = 'library-row-title';
+      titleEl.textContent = `${label}: ${targetDate.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
+      const dateEl = document.createElement('div');
+      dateEl.className = 'library-row-date';
+      dateEl.textContent = `${entry.title} — as entered by you (user-supplied, not independently verified).`;
+      info.appendChild(titleEl);
+      info.appendChild(dateEl);
+      row.appendChild(info);
+
+      // "Each reminder links back to the relevant document + the
+      // update/renewal path" (Step 18B.3) -- viewLibraryEntry() (app.js)
+      // is the exact same "open this saved document" path the
+      // "Your documents" section above already links to, not a second
+      // document-viewing UI. There's no separate "official link" here
+      // -- unlike the SoI case, none of EXPIRY_LIKE_DATE_FIELDS' entries
+      // have one (see that list's own comment) -- a sublease end date's
+      // only link is back to the document itself.
+      const viewBtn = document.createElement('button');
+      viewBtn.type = 'button';
+      viewBtn.className = 'secondary';
+      viewBtn.textContent = 'View document';
+      viewBtn.setAttribute('aria-label', `View ${entry.title}`);
+      viewBtn.addEventListener('click', () => viewLibraryEntry(entry));
+      row.appendChild(viewBtn);
+      wrap.appendChild(row);
+
+      if (accountState.configured && accountState.session && isEntitledFor(entry.documentId)) {
+        const key = `${entry.id}:${fieldId}`;
+        const existing = optinsByKey.get(key);
+        wrap.appendChild(renderExpiryRadarOptIn(entry, fieldId, targetDateStr, existing, targetDate));
+      }
+
+      listEl.appendChild(wrap);
+    });
+  });
+}
+
+// The opt-in control for one detected date: an "email me reminders"
+// checkbox plus a reminder-email field, same shape as
+// renderSoiReminderOptIn() (account.js) but per (agreement, field)
+// rather than per formation document -- a row only ever exists for a
+// field this account has actually turned on.
+function renderExpiryRadarOptIn(entry, fieldId, targetDateStr, existing, targetDate) {
+  const label = document.createElement('div');
+  label.className = 'drift-alert-optin';
+  label.style.marginTop = '10px';
+  label.style.fontSize = '0.85rem';
+
+  const checkboxRow = document.createElement('div');
+  checkboxRow.style.display = 'flex';
+  checkboxRow.style.alignItems = 'center';
+  checkboxRow.style.gap = '6px';
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = !!(existing && !existing.unsubscribed_at);
+  const checkboxLabel = document.createElement('span');
+  checkboxLabel.textContent = ' Email me reminders 60, 30, and 7 days before this date';
+  checkboxRow.appendChild(checkbox);
+  checkboxRow.appendChild(checkboxLabel);
+  label.appendChild(checkboxRow);
+
+  // expiryRadarReminderPreview() is a preview only (see its own
+  // comment) -- just enough to show which three dates the reminders
+  // would actually land on, the same "preview right after the control
+  // that would act on it" convention the SoI opt-in's updatePreview()
+  // already uses.
+  const preview = document.createElement('p');
+  preview.className = 'library-row-date';
+  const { reminder60Date, reminder30Date, reminder7Date } = expiryRadarReminderPreview(targetDate);
+  const fmt = d => d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  preview.textContent = `Reminders would go out ${fmt(reminder60Date)}, ${fmt(reminder30Date)}, and ${fmt(reminder7Date)}.`;
+  preview.hidden = !checkbox.checked;
+  label.appendChild(preview);
+
+  // `wasAlreadyOptedIn` (the row already exists when this control is
+  // first rendered) locks the email field read-only: expiry_radar_optins
+  // deliberately has no client UPDATE policy at all (see the
+  // migration's own comment, same "insert/delete-your-own only"
+  // discipline soi_reminder_optins already uses), so there is no RLS-
+  // permitted way to edit reminder_email on an existing row from here.
+  // Changing it means turning the reminder off (deletes the row) and
+  // back on (a fresh insert, with whatever email is typed then) --
+  // the same "no resubscribe/no edit, start over" shape
+  // unsubscribe-soi-reminder's own one-way opt-out already has.
+  const wasAlreadyOptedIn = !!(existing && !existing.unsubscribed_at);
+
+  const emailInput = document.createElement('input');
+  emailInput.type = 'email';
+  emailInput.placeholder = 'Reminder email address';
+  emailInput.setAttribute('aria-label', 'Reminder email address');
+  emailInput.value = (existing && existing.reminder_email) || (accountState.session.user && accountState.session.user.email) || '';
+  emailInput.hidden = !checkbox.checked;
+  emailInput.readOnly = wasAlreadyOptedIn;
+  label.appendChild(emailInput);
+
+  const statusEl = document.createElement('span');
+  statusEl.className = 'library-row-date';
+  statusEl.style.display = 'block';
+  if (wasAlreadyOptedIn) statusEl.textContent = 'To change the reminder email, turn this off and back on.';
+  label.appendChild(statusEl);
+
+  checkbox.addEventListener('change', () => {
+    preview.hidden = !checkbox.checked;
+    emailInput.hidden = !checkbox.checked;
+    if (checkbox.checked) {
+      emailInput.readOnly = false;
+      createExpiryRadarOptIn(entry, fieldId, targetDateStr, emailInput, statusEl);
+    } else {
+      unsubscribeExpiryRadarOptIn(entry, fieldId, statusEl);
+    }
+  });
+
+  return label;
+}
+
+function validExpiryRadarEmail(emailInput, statusEl) {
+  const reminderEmail = emailInput.value.trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(reminderEmail)) {
+    statusEl.textContent = 'Enter a valid reminder email address.';
+    return null;
+  }
+  return reminderEmail;
+}
+
+// Turning the checkbox on: either a brand-new opt-in, or re-opting in
+// after a previous unsubscribe (which deletes the row outright, see
+// unsubscribeExpiryRadarOptIn below) -- either way there is no
+// existing row at this point, so this is always a fresh insert with a
+// fresh unsubscribe_token. `upsert` (rather than a plain insert) only
+// guards against a rare double-click race, not a real update path --
+// consistent with there being no client UPDATE policy on this table
+// at all (see the migration's own comment).
+function createExpiryRadarOptIn(entry, fieldId, targetDateStr, emailInput, statusEl) {
+  const reminderEmail = validExpiryRadarEmail(emailInput, statusEl);
+  if (!reminderEmail) return;
+  statusEl.textContent = 'Saving…';
+  accountState.client.from('expiry_radar_optins').upsert({
+    user_id: accountState.session.user.id,
+    agreement_id: entry.id,
+    document_id: entry.documentId,
+    field_id: fieldId,
+    target_date: targetDateStr,
+    reminder_email: reminderEmail,
+    unsubscribed_at: null,
+    unsubscribe_token: generateShareToken(),
+  }, { onConflict: 'agreement_id,field_id' }).then(({ error }) => {
+    statusEl.textContent = error ? `Couldn’t save that: ${error.message}` : 'Saved.';
+  });
+}
+
+// "Unsubscribing" here just deletes the row -- no account-held opt-in
+// has a sent/pending email to preserve a history of the way
+// unsubscribe-expiry-reminder's token-based path does for an email
+// link, and this already requires the same signed-in session that
+// created the row, same as renderDriftAlertOptIn() turning its own
+// checkbox back off.
+function unsubscribeExpiryRadarOptIn(entry, fieldId, statusEl) {
+  statusEl.textContent = 'Turning off…';
+  accountState.client.from('expiry_radar_optins')
+    .delete()
+    .eq('agreement_id', entry.id)
+    .eq('field_id', fieldId)
+    .eq('user_id', accountState.session.user.id)
+    .then(({ error }) => {
+      statusEl.textContent = error ? `Couldn’t turn that off: ${error.message}` : '';
+    });
+}
+
 // ---------- screen entry point ----------
 function renderDashboardScreen() {
   const container = document.getElementById('dashboard-content');
   container.innerHTML = '';
   renderDashboardDocuments(container);
   renderUpcomingDeadlines(container);
+  renderExpiryRadar(container);
 }
 
 document.getElementById('dashboard-link').addEventListener('click', () => {
