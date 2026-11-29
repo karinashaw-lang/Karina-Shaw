@@ -2,6 +2,7 @@
 // projection, never raw entries — in production this runs server-side so the
 // picks of a not-yet-locked viewer never leave the server.
 import { phaseOf, type Phase } from './ledger';
+import { etDate } from './time';
 import type { DayCall, Entry, LedgerState, Member, MetricEvent } from './types';
 
 export interface CrewRow {
@@ -37,7 +38,8 @@ export function dayView(
   const picksRevealed = !!you || closed;
   const readingsRevealed = closed;
   const group = state.groups.find((g) => g.id === groupId);
-  const ids = group ? group.memberIds : state.members.map((m) => m.id);
+  // No crew → nobody else is visible.
+  const ids = group ? group.memberIds : [viewerId];
   const nudges = new Set(
     state.metrics
       .filter((m: MetricEvent) => m.kind === 'nudge' && m.dayCallId === day.id && m.memberId === viewerId)
@@ -78,4 +80,11 @@ export function dayView(
     crew,
     lockedCount: crewEntries.length,
   };
+}
+
+/** The day the Today screen is about: today if it has a call, else the next scheduled one. */
+export function currentDay(state: LedgerState, now: Date): DayCall | undefined {
+  const today = etDate(now);
+  const sorted = [...state.days].sort((a, b) => a.date.localeCompare(b.date));
+  return sorted.find((d) => d.date === today) ?? sorted.find((d) => d.date > today);
 }

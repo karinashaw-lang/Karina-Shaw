@@ -1,43 +1,40 @@
 import { useEffect, useState } from 'react';
+import type { PublicCrewRow as CrewRow, TodayVM as DayView } from '../api';
 import { MAX_READING } from '../domain/ledger';
 import { describeSpec } from '../domain/resolution';
-import { statsFor } from '../domain/stats';
-import { etDate, fmtCountdown, nextMarketDay, windowFor } from '../domain/time';
+import { fmtCountdown } from '../domain/time';
 import type { Side } from '../domain/types';
-import { dayView, type CrewRow, type DayView } from '../domain/view';
-import { currentDay, useStore } from '../store';
+import { useVM } from '../store';
+import { CrewPicker } from '../ui/Crews';
 import { DemoLever } from '../ui/DemoLever';
 import { Br, Button, Card, fmtDate, SideTag } from '../ui/kit';
+import { SignInSheet } from '../ui/SignIn';
 
 export function Today() {
-  const { ledger, now, groupId, actions } = useStore();
-  const day = currentDay(ledger, now);
-  const group = ledger.groups.find((g) => g.id === groupId)!;
-
-  const v = day ? dayView(ledger, day, ledger.youId, groupId, now) : undefined;
+  const { vm, actions } = useVM();
+  const v = vm.today;
   const phase = v?.phase;
+  const dayId = v?.day.id;
   useEffect(() => {
-    if (day && phase === 'open') actions.trackOpen(day.id);
+    if (dayId && phase === 'open' && vm.me) actions.trackOpen(dayId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day?.id, phase]);
-
-  const dayNo = day ? [...ledger.days].sort((a, b) => a.date.localeCompare(b.date)).findIndex((d) => d.id === day.id) + 1 : 0;
+  }, [dayId, phase, !!vm.me]);
 
   return (
     <div className="space-y-3">
       <header className="flex items-end justify-between pt-2 pb-1">
-        <div>
+        <div className="min-w-0">
           <div className="text-[28px] leading-none font-bold tracking-tight">TALLY<span className="text-acid">.</span></div>
-          <div className="meta mt-1">{group.name}</div>
+          <CrewPicker />
         </div>
         <div className="text-right">
-          <div className="num text-lg font-bold text-teal">DAY {String(dayNo).padStart(3, '0')}</div>
-          <div className="meta">{day ? fmtDate(day.date) : ''}</div>
+          <div className="num text-lg font-bold text-teal">DAY {String(v?.dayNumber ?? 0).padStart(3, '0')}</div>
+          <div className="meta">{v ? fmtDate(v.day.date) : ''}</div>
         </div>
       </header>
 
       {!v ? (
-        <Card><p className="text-mute">No question scheduled. The admin console sets it.</p></Card>
+        <Card><p className="text-mute">No question scheduled yet.</p></Card>
       ) : (
         <>
           <Countdown v={v} />
@@ -45,20 +42,20 @@ export function Today() {
           {v.phase === 'open' && !v.you && <LockPanel dayId={v.day.id} />}
           {v.phase === 'upcoming' && <UpcomingLock opensAt={v.day.opensAt} />}
           {v.you && <LockedBanner v={v} />}
-          {!v.you && (v.phase === 'closed' || v.phase === 'resolved') && <SatOut />}
+          {!v.you && (v.phase === 'closed' || v.phase === 'resolved') && <SatOut signedIn={!!vm.me} />}
           {v.phase === 'resolved' && <Resolved v={v} />}
           {v.phase === 'closed' && <Voting />}
-          {v.phase !== 'upcoming' && <Crew v={v} />}
+          {v.phase !== 'upcoming' && vm.group && <Crew v={v} />}
         </>
       )}
       <p className="meta pt-2 text-center normal-case">Tally scores picks. It never gives advice.</p>
-      <DemoLever />
+      {vm.demo && <DemoLever />}
     </div>
   );
 }
 
 function Countdown({ v }: { v: DayView }) {
-  const { now } = useStore();
+  const { now, vm } = useVM();
   const t = now.getTime();
   let label: string, target: number, tone = 'text-fg', urgent = false;
   if (v.phase === 'upcoming') {
@@ -74,7 +71,7 @@ function Countdown({ v }: { v: DayView }) {
     target = t;
   } else {
     label = 'Next call in';
-    target = Date.parse(windowFor(nextMarketDay(etDate(now))).opensAt);
+    target = Date.parse(vm.nextOpensAt);
     tone = 'text-teal';
   }
   return (
@@ -118,7 +115,8 @@ function UpcomingLock({ opensAt }: { opensAt: string }) {
 }
 
 function LockPanel({ dayId }: { dayId: string }) {
-  const { actions, joined } = useStore();
+  const { actions, vm } = useVM();
+  const joined = !!vm.me;
   const [side, setSide] = useState<Side | null>(null);
   const [conf, setConf] = useState(70);
   const [reading, setReading] = useState('');
@@ -130,7 +128,7 @@ function LockPanel({ dayId }: { dayId: string }) {
     if (!side) return;
     if (!joined) return setNeedsJoin(true);
     if (!confirming) return setConfirming(true);
-    actions.lock(dayId, side, conf, reading || undefined);
+    actions.lock(dayId, side, conf, reading.trim() || undefined);
   };
 
   return (
@@ -180,30 +178,8 @@ function LockPanel({ dayId }: { dayId: string }) {
       <p className="meta mt-2 text-center normal-case">
         {confirming ? 'Calls can never be edited or deleted. Tap again to lock.' : 'No lock, no peeking.'}
       </p>
-      {needsJoin && <JoinSheet onDone={() => { setNeedsJoin(false); setConfirming(true); }} onCancel={() => setNeedsJoin(false)} />}
+      {needsJoin && <SignInSheet onDone={() => { setNeedsJoin(false); setConfirming(true); }} onCancel={() => setNeedsJoin(false)} />}
     </Card>
-  );
-}
-
-function JoinSheet({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
-  const { actions } = useStore();
-  const [name, setName] = useState('');
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/80 backdrop-blur-sm" onClick={onCancel}>
-      <div className="rise w-full max-w-md rounded-t-2xl border-t border-line bg-panel p-5 pb-8" onClick={(e) => e.stopPropagation()}>
-        <div className="text-xl font-bold">Claim your seat</div>
-        <p className="mt-1 text-sm text-mute">Watching is free. To lock a call, put your name on it — it goes on the permanent record.</p>
-        <input
-          autoFocus value={name} onChange={(e) => setName(e.target.value.slice(0, 24))}
-          placeholder="Your name"
-          className="mt-4 w-full rounded-lg border border-line bg-ink p-3 outline-none focus:border-teal/60"
-        />
-        <p className="meta mt-2 normal-case">Phone verification ships with the backend (W1). This demo keeps your record on this device.</p>
-        <Button className="mt-4 w-full" disabled={name.trim().length < 2} onClick={() => { actions.join(name.trim()); onDone(); }}>
-          Join the crew
-        </Button>
-      </div>
-    </div>
   );
 }
 
@@ -225,11 +201,13 @@ function LockedBanner({ v }: { v: DayView }) {
   );
 }
 
-function SatOut() {
+function SatOut({ signedIn }: { signedIn: boolean }) {
   return (
     <Card className="border-loss/30 text-center">
-      <div className="text-lg font-bold text-loss">You sat this one out</div>
-      <p className="mt-1 text-sm text-mute">Miss the window, miss the day. Streak resets. Same time tomorrow.</p>
+      <div className="text-lg font-bold text-loss">{signedIn ? 'You sat this one out' : 'Window closed'}</div>
+      <p className="mt-1 text-sm text-mute">
+        {signedIn ? 'Miss the window, miss the day. Streak resets. Same time tomorrow.' : 'Tomorrow at 3:45 PM ET — lock a call and get on the record.'}
+      </p>
     </Card>
   );
 }
@@ -244,13 +222,13 @@ function Voting() {
 }
 
 function Resolved({ v }: { v: DayView }) {
-  const { actions, ledger, now } = useStore();
+  const { actions, vm } = useVM();
   const [appealing, setAppealing] = useState(false);
   const [note, setNote] = useState('');
   const r = v.day.resolution!;
-  const st = statsFor(ledger, ledger.youId, now);
+  const st = vm.stats;
   const won = v.you && v.you.side === r.outcome;
-  const appealed = v.day.appeals.some((a) => a.memberId === ledger.youId);
+  const appealed = v.youAppealed;
   return (
     <Card>
       <div className="flex items-center justify-between">
@@ -268,10 +246,10 @@ function Resolved({ v }: { v: DayView }) {
       <p className="num mt-3 text-xs text-mute">{r.evidence}</p>
       <div className="meta mt-1">
         source {r.source === 'auto' ? r.feed : `admin`} · {new Date(r.at).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })} ET
-        {v.day.resolutionHistory.length > 1 && <span className="text-acid"> · corrected</span>}
+        {v.day.corrected && <span className="text-acid"> · corrected</span>}
       </div>
-      {v.you && <div className="meta mt-2">Streak {st.streak}d · best {st.best}d</div>}
-      {!appealed && !appealing && (
+      {v.you && st && <div className="meta mt-2">Streak {st.streak}d · best {st.best}d</div>}
+      {v.you && !appealed && !appealing && (
         <button className="meta mt-3 underline decoration-dotted" onClick={() => setAppealing(true)}>Flag for appeal</button>
       )}
       {appealed && <div className="meta mt-3 text-teal">Appeal filed · human review</div>}
@@ -281,7 +259,7 @@ function Resolved({ v }: { v: DayView }) {
             value={note} onChange={(e) => setNote(e.target.value)} placeholder="What looks wrong?"
             className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-3 text-sm outline-none"
           />
-          <Button tone="ghost" className="px-3 py-2 text-xs" onClick={() => actions.appeal(v.day.id, note) && setAppealing(false)}>Send</Button>
+          <Button tone="ghost" className="px-3 py-2 text-xs" onClick={async () => { if (await actions.appeal(v.day.id, note)) setAppealing(false); }}>Send</Button>
         </div>
       )}
     </Card>
@@ -331,7 +309,7 @@ function SplitBar({ yes, no }: { yes: number; no: number }) {
 }
 
 function CrewItem({ c, v }: { c: CrewRow; v: DayView }) {
-  const { actions } = useStore();
+  const { actions, vm } = useVM();
   const initials = c.member.name.split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase();
   const won = v.day.resolution && c.side ? c.side === v.day.resolution.outcome : undefined;
   return (
@@ -341,7 +319,7 @@ function CrewItem({ c, v }: { c: CrewRow; v: DayView }) {
         <div className="flex items-center justify-between gap-2">
           <div className="truncate font-medium">{c.member.name} <span className="meta normal-case">@{c.member.handle}</span></div>
           {c.status === 'pending' ? (
-            v.phase === 'open' ? (
+            v.phase === 'open' && vm.me ? (
               <button
                 disabled={c.nudged}
                 onClick={() => actions.nudge(v.day.id, c.member.id, c.member.name)}

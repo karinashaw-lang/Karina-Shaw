@@ -1,13 +1,12 @@
-import { receiptsFor } from '../domain/stats';
 import { addDays, etDate } from '../domain/time';
-import { useStore } from '../store';
+import { useVM } from '../store';
 import { Br, Card, fmtDate, Pts, SideTag } from '../ui/kit';
 import { useShare } from '../ui/useShare';
 
 export function Receipts() {
-  const { ledger, now } = useStore();
+  const { vm, now } = useVM();
   const share = useShare();
-  const all = receiptsFor(ledger, ledger.youId);
+  const all = vm.receipts;
   const since = addDays(etDate(now), -30);
   const period = all.filter((r) => r.date > since);
   const w = period.filter((r) => r.verdict === 'called').length;
@@ -28,7 +27,7 @@ export function Receipts() {
           <Pts n={net} className="text-2xl font-bold" />
         </div>
       </Card>
-      {all.length === 0 && <Card><p className="text-mute">No verdicts yet. Lock today's call.</p></Card>}
+      {all.length === 0 && <Card><p className="text-mute">{vm.me ? "No verdicts yet. Lock today's call." : 'Sign in from TODAY to start your record.'}</p></Card>}
       {all.map((r) => {
         const won = r.verdict === 'called';
         return (

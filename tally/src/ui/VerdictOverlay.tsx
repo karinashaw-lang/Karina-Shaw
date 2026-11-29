@@ -1,21 +1,19 @@
-import { receiptsFor, statsFor } from '../domain/stats';
-import { nextMarketDay, etDate } from '../domain/time';
-import { useStore } from '../store';
+import { useVM } from '../store';
 import { Br, Button, fmtDate } from './kit';
 import { useShare } from './useShare';
 
 /** The Verdict Moment: full-screen, the first time you see a resolved call. */
 export function VerdictOverlay() {
-  const { ledger, now, seen, actions } = useStore();
+  const { vm, now, seen, actions } = useVM();
   const share = useShare();
-  const pending = receiptsFor(ledger, ledger.youId).filter((r) => !seen.includes(r.dayCallId));
-  // Only surface the newest unseen verdict; older ones are already in Receipts.
+  if (!vm.me || !vm.stats) return null;
+  // The moment is for fresh verdicts (last 12h); everything older lives in Receipts.
+  const pending = vm.receipts.filter((r) => !seen.includes(r.dayCallId) && now.getTime() - Date.parse(r.at) < 12 * 3600_000);
   const r = pending[0];
   if (!r) return null;
   const won = r.verdict === 'called';
-  const s = statsFor(ledger, ledger.youId, now);
-  const next = nextMarketDay(etDate(now));
-  const dismiss = () => pending.forEach((p) => actions.markSeen(p.dayCallId));
+  const s = vm.stats;
+  const dismiss = () => actions.markSeen(vm.receipts.map((p) => p.dayCallId));
   const accent = won ? 'var(--color-acid)' : 'var(--color-loss)';
 
   return (
@@ -48,7 +46,7 @@ export function VerdictOverlay() {
             <Button onClick={() => share(r)}>Share receipt</Button>
             <Button tone="ghost" onClick={dismiss}>See you tomorrow</Button>
           </div>
-          <div className="meta mt-3">Next call {fmtDate(next)} · 3:45 PM ET</div>
+          <div className="meta mt-3">Next call {new Date(vm.nextOpensAt).toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' })} · 3:45 PM ET</div>
         </div>
       </div>
     </div>

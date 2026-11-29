@@ -152,14 +152,14 @@ describe('resolution engine', () => {
 describe('scoring and streaks', () => {
   it('win +conf, lose −conf; streak counts days played', () => {
     const feed = new MockFeed();
-    const now = new Date('2026-11-27T22:00:00Z'); // Fri after close
+    const now = new Date('2026-11-25T22:00:00Z'); // Wed after close
     const s = seedState(feed, now);
     const receipts = receiptsFor(s, YOU_ID);
     const st = statsFor(s, YOU_ID, now);
     expect(st.pts).toBe(receipts.reduce((a, r) => a + r.delta, 0));
     expect(st.w + st.l).toBe(receipts.length);
     for (const r of receipts) expect(r.delta).toBe(r.verdict === 'called' ? r.conf : -r.conf);
-    // Seed guarantees 6 recent played days, but today (Fri) was not played.
+    // Seed guarantees 6 recent played days, but today (Wed) was not played.
     expect(st.streak).toBe(0);
     expect(st.best).toBeGreaterThanOrEqual(6);
     expect(st.grid).toHaveLength(35);
@@ -167,7 +167,7 @@ describe('scoring and streaks', () => {
 
   it('an open window you have not locked puts the streak at risk but does not break it', () => {
     const feed = new MockFeed();
-    const now = etInstant('2026-11-27', 15, 50);
+    const now = etInstant('2026-11-25', 15, 50);
     const s = seedState(feed, now);
     const st = statsFor(s, YOU_ID, now);
     expect(st.streak).toBeGreaterThanOrEqual(6);
@@ -175,6 +175,17 @@ describe('scoring and streaks', () => {
     const l = ladder(s, CREW_ID, now);
     expect(l).toHaveLength(10);
     expect(l[0].pts).toBeGreaterThanOrEqual(l[1].pts);
+  });
+});
+
+describe('new members', () => {
+  it('days before your first call are not counted as sat out', () => {
+    const now = new Date('2026-11-25T22:00:00Z');
+    let s = seedState(new MockFeed(), now);
+    s = { ...s, members: [...s.members, { id: 'm_new', name: 'New', handle: 'new' }] };
+    const fresh = statsFor(s, 'm_new', now);
+    expect(fresh.grid.every((c) => c.status === 'off')).toBe(true);
+    expect(fresh.streak).toBe(0);
   });
 });
 
@@ -191,5 +202,39 @@ describe('crew simulation + nudges', () => {
     }
     const m = computeMetrics(s);
     expect(m.find((x) => x.key === 'nudge')!.detail).toMatch(/\/1 nudged/);
+  });
+});
+
+describe('market calendar, crews, grace', () => {
+  it('skips NYSE holidays and early closes', async () => {
+    const { isMarketDay, nextMarketDay } = await import('./time');
+    expect(isMarketDay('2026-11-26')).toBe(false); // Thanksgiving
+    expect(isMarketDay('2026-11-27')).toBe(false); // early close
+    expect(nextMarketDay('2026-11-25')).toBe('2026-11-30');
+  });
+
+  it('rejects ambiguous crypto rules', () => {
+    const q = (condition: 'close>open' | 'close>prevClose') => ({ date: '2026-12-01', question: 'Will BTC be up?', sourceSpec: { ticker: 'BTC', condition } });
+    expect(() => setQuestion(emptyState(), q('close>open'), 'admin', at(9, 0))).toThrow(/Crypto/);
+    expect(() => setQuestion(emptyState(), q('close>prevClose'), 'admin', at(9, 0))).not.toThrow();
+  });
+
+  it('waits out the grace period before handing a failure to the admin', () => {
+    const broken = new MockFeed();
+    broken.failing.add('SPY');
+    const grace = 30 * 60_000;
+    expect(autoResolve(withQuestion(), broken, at(16, 10), grace).days[0].feedFailure).toBeUndefined();
+    expect(autoResolve(withQuestion(), broken, at(16, 31), grace).days[0].feedFailure).toMatch(/No SPY/);
+  });
+
+  it('creates and joins crews by invite code', async () => {
+    const { addMember, createGroup, joinGroup } = await import('./ledger');
+    let s = addMember(emptyState(), { id: 'm_new', name: 'Ana', handle: 'ana' });
+    expect(() => addMember(s, { id: 'm_x', name: 'Ana2', handle: 'ana' })).toThrow(/taken/);
+    s = createGroup(s, { id: 'g2', name: 'Desk 4', commissionerId: 'm_new', inviteCode: 'DESK-0001' });
+    s = joinGroup(s, 'desk-0001', YOU_ID);
+    expect(s.groups.find((g) => g.id === 'g2')!.memberIds).toEqual(['m_new', YOU_ID]);
+    expect(joinGroup(s, 'DESK-0001', YOU_ID)).toBe(s);
+    expect(() => joinGroup(s, 'NOPE', YOU_ID)).toThrow(/invite/);
   });
 });

@@ -1,17 +1,67 @@
-import { useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { api, type AdminLedger } from '../api';
 import { QUESTION_BANK } from '../domain/bank';
 import { phaseOf } from '../domain/ledger';
 import { computeMetrics } from '../domain/metrics';
 import { describeSpec } from '../domain/resolution';
 import { etDate, nextMarketDay } from '../domain/time';
-import type { Condition, DayCall, Side } from '../domain/types';
+import type { Condition, DayCall, Side, SourceSpec } from '../domain/types';
 import { useStore } from '../store';
+
+interface AdminCtx {
+  data: AdminLedger;
+  now: Date;
+  /** Run an admin op, then reload the ledger. */
+  op: (fn: () => Promise<unknown>, ok: string) => Promise<boolean>;
+}
+const Ctx = createContext<AdminCtx | null>(null);
+const useAdmin = () => useContext(Ctx)!;
 import { Br, Button, Card, fmtDate } from '../ui/kit';
 
 const input = 'w-full rounded-lg border border-line bg-ink px-3 py-2 text-sm outline-none focus:border-teal/60';
 
 export function Admin() {
-  const { ledger, now } = useStore();
+  const { vm, actions } = useStore();
+  const [data, setData] = useState<AdminLedger | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setData(await api.admin.ledger());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [load, vm?.me?.id]);
+
+  if (error || !data) {
+    return (
+      <div className="space-y-3 pt-6">
+        <div className="text-[28px] leading-none font-bold">Admin console</div>
+        <Card><p className="text-mute">{error ?? 'Loading…'}</p></Card>
+        <a href="#/" className="meta text-teal">← App</a>
+      </div>
+    );
+  }
+  const op = async (fn: () => Promise<unknown>, ok: string) => {
+    const r = await actions.run(fn, ok);
+    await load();
+    return r !== undefined;
+  };
+  return (
+    <Ctx.Provider value={{ data, now: new Date(data.now), op }}>
+      <AdminBody />
+    </Ctx.Provider>
+  );
+}
+
+function AdminBody() {
+  const { data, now } = useAdmin();
+  const ledger = data.ledger;
   const queue = ledger.days.filter((d) => phaseOf(d, now) === 'closed');
   const upcoming = ledger.days.filter((d) => phaseOf(d, now) === 'upcoming');
   const live = ledger.days.filter((d) => phaseOf(d, now) === 'open');
@@ -31,7 +81,7 @@ export function Admin() {
       <Metrics />
 
       <Section title={`Resolution queue (${queue.length})`}>
-        {queue.length === 0 && <p className="text-sm text-mute">Nothing waiting. Closed windows auto-resolve against the feed.</p>}
+        {queue.length === 0 && <p className="text-sm text-mute">Nothing waiting. Closed windows auto-resolve against the feed ({data.feed}); after {data.graceMin} min without data they land here.</p>}
         {queue.map((d) => <ManualResolve key={d.id} day={d} />)}
       </Section>
 
@@ -66,15 +116,15 @@ export function Admin() {
         {resolved.map((d) => <ResolvedRow key={d.id} day={d} />)}
       </Section>
 
-      <FeedControl />
+      {data.demo && <FeedControl />}
 
       <Section title="Audit log">
         <ul className="max-h-96 space-y-2 overflow-auto">
           {[...ledger.audit].reverse().slice(0, 80).map((a) => (
             <li key={a.id} className="border-b border-line pb-2 text-xs">
-              <div className="num flex justify-between text-mute">
+              <div className="num flex justify-between gap-2 text-mute">
                 <span>{a.action}</span>
-                <span>{new Date(a.at).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · {a.actor}</span>
+                <span className="truncate">{new Date(a.at).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · {a.actor}</span>
               </div>
               <div className="mt-0.5 text-fg/80">{a.detail}</div>
             </li>
@@ -95,7 +145,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function Metrics() {
-  const { ledger } = useStore();
+  const { ledger } = useAdmin().data;
   return (
     <Section title="Metrics that decide everything">
       <ul className="space-y-3">
@@ -129,7 +179,7 @@ function SidePicker({ value, onChange }: { value: Side; onChange: (s: Side) => v
 }
 
 function ManualResolve({ day }: { day: DayCall }) {
-  const { actions } = useStore();
+  const { op } = useAdmin();
   const [outcome, setOutcome] = useState<Side>('yes');
   const [evidence, setEvidence] = useState('');
   return (
@@ -141,15 +191,16 @@ function ManualResolve({ day }: { day: DayCall }) {
       <SidePicker value={outcome} onChange={setOutcome} />
       <input className={input} value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="Evidence (source, prints, link)" />
       <div className="flex gap-2">
-        <Button className="flex-1 py-2 text-sm" onClick={() => actions.resolveManual(day.id, outcome, evidence)}>Resolve {outcome.toUpperCase()}</Button>
-        {day.feedFailure && <Button tone="ghost" className="py-2 text-sm" onClick={() => actions.retryFeed(day.id)}>Retry feed</Button>}
+        <Button className="flex-1 py-2 text-sm" onClick={() => op(() => api.admin.resolve({ dayId: day.id, outcome, evidence }), 'Resolved')}>Resolve {outcome.toUpperCase()}</Button>
+        {day.feedFailure && <Button tone="ghost" className="py-2 text-sm" onClick={() => op(() => api.admin.retryFeed(day.id), 'Retrying feed')}>Retry feed</Button>}
       </div>
     </div>
   );
 }
 
 function ResolvedRow({ day }: { day: DayCall }) {
-  const { actions, ledger } = useStore();
+  const { op, data } = useAdmin();
+  const ledger = data.ledger;
   const [open, setOpen] = useState(false);
   const r = day.resolution!;
   const [outcome, setOutcome] = useState<Side>(r.outcome === 'yes' ? 'no' : 'yes');
@@ -178,14 +229,14 @@ function ResolvedRow({ day }: { day: DayCall }) {
       ))}
       <div className="mt-2 flex gap-3">
         <button className="meta text-teal" onClick={() => setOpen(!open)}>{open ? 'Cancel' : 'Correct…'}</button>
-        {appeals.length > 0 && <button className="meta text-acid" onClick={() => actions.closeAppeals(day.id)}>Uphold & close appeals</button>}
+        {appeals.length > 0 && <button className="meta text-acid" onClick={() => op(() => api.admin.closeAppeals(day.id), 'Appeals closed — resolution upheld')}>Uphold & close appeals</button>}
       </div>
       {open && (
         <div className="mt-2 space-y-2">
           <SidePicker value={outcome} onChange={setOutcome} />
           <input className={input} value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="Evidence for the corrected outcome" />
           <input className={input} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (goes on the public audit log)" />
-          <Button tone="loss" className="w-full py-2 text-sm" onClick={() => actions.correct(day.id, outcome, evidence, reason) && setOpen(false)}>
+          <Button tone="loss" className="w-full py-2 text-sm" onClick={async () => { if (await op(() => api.admin.correct({ dayId: day.id, outcome, evidence, reason }), 'Correction recorded — scores re-derived')) setOpen(false); }}>
             Record correction
           </Button>
         </div>
@@ -195,7 +246,7 @@ function ResolvedRow({ day }: { day: DayCall }) {
 }
 
 function SetQuestion() {
-  const { actions, now } = useStore();
+  const { op, now } = useAdmin();
   const [date, setDate] = useState(() => nextMarketDay(etDate(now)));
   const [question, setQuestion] = useState('');
   const [ticker, setTicker] = useState('SPY');
@@ -208,7 +259,7 @@ function SetQuestion() {
     setCondition(q.condition);
     if (q.benchmark) setBenchmark(q.benchmark);
   };
-  const spec = { ticker, condition, ...(condition === 'outperform' ? { benchmark } : {}) };
+  const spec: Omit<SourceSpec, 'date'> = { ticker, condition, ...(condition === 'outperform' ? { benchmark } : {}) };
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2">
@@ -229,21 +280,21 @@ function SetQuestion() {
         <input className={input} disabled={condition !== 'outperform'} value={benchmark} onChange={(e) => setBenchmark(e.target.value.toUpperCase())} placeholder="Bench" />
       </div>
       <div className="meta normal-case">sourceSpec: {describeSpec({ ...spec, date })}</div>
-      <Button className="w-full py-2 text-sm" onClick={() => actions.setQuestion(date, question, spec)}>Set question</Button>
+      <Button className="w-full py-2 text-sm" onClick={() => op(() => api.admin.question({ date, question, sourceSpec: spec }), `Question set for ${date}`)}>Set question</Button>
       <p className="meta normal-case">Questions freeze at 3:45 PM ET on their date. The rotation pre-fills the next 5 market days.</p>
     </div>
   );
 }
 
 function FeedControl() {
-  const { feedName, failing, actions } = useStore();
-  const [val, setVal] = useState(failing.join(','));
+  const { data, op } = useAdmin();
+  const [val, setVal] = useState(data.failing.join(','));
   return (
-    <Section title={`Market feed · ${feedName}`}>
+    <Section title={`Market feed · ${data.feed}`}>
       <p className="text-sm text-mute">Demo: list tickers the feed should fail on, to exercise the manual backstop.</p>
       <div className="mt-2 flex gap-2">
         <input className={input} value={val} onChange={(e) => setVal(e.target.value.toUpperCase())} placeholder="e.g. SPY,BTC" />
-        <Button tone="ghost" className="py-2 text-sm" onClick={() => actions.setFailing(val.split(',').map((s) => s.trim()).filter(Boolean))}>Apply</Button>
+        <Button tone="ghost" className="py-2 text-sm" onClick={() => op(() => api.demo.failing(val.split(',').map((s) => s.trim()).filter(Boolean)), 'Feed updated')}>Apply</Button>
       </div>
     </Section>
   );

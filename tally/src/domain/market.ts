@@ -9,6 +9,9 @@ export interface Bar {
   prevClose: number;
 }
 
+/** Crypto trades 24/7: only "4:00 PM vs previous 4:00 PM" questions are well-defined. */
+export const CRYPTO = new Set(['BTC', 'ETH', 'SOL']);
+
 export interface MarketFeed {
   name: string;
   getBar(ticker: string, date: string): Bar | null;

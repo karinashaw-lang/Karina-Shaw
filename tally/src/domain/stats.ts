@@ -43,9 +43,14 @@ export interface Stats {
 export function statsFor(state: LedgerState, memberId: string, now: Date): Stats {
   let pts = 0, w = 0, l = 0, run = 0, best = 0, atRisk = false;
   const byDate = new Map<string, GridCell['status']>();
+  // Your record starts with your first call: days before you joined aren't "sat out".
+  const first = state.days
+    .filter((d) => d.entries.some((e) => e.memberId === memberId))
+    .reduce<string | null>((min, d) => (min === null || d.date < min ? d.date : min), null);
   for (const day of sorted(state.days)) {
     const phase = phaseOf(day, now);
     if (phase === 'upcoming') continue;
+    if (first === null ? phase !== 'open' : day.date < first) continue;
     const e = day.entries.find((x) => x.memberId === memberId);
     if (phase === 'open' && !e) {
       atRisk = run > 0;

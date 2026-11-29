@@ -59,10 +59,25 @@ export function weekday(date: string): number {
   return new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
 }
 
-/** Weekdays only. NYSE holidays are an admin concern for the MVP (skip the day in the console). */
+/**
+ * NYSE full-day closures. Update yearly from nyse.com/markets/hours-calendars.
+ * Early-close days (1:00 PM) are also excluded: the close would be known
+ * before the 3:45 window opens, so there is nothing to call.
+ */
+export const NYSE_CLOSED = new Set([
+  // 2026
+  '2026-01-01', '2026-01-19', '2026-02-16', '2026-04-03', '2026-05-25', '2026-06-19',
+  '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25',
+  // 2027
+  '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31', '2027-06-18',
+  '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
+]);
+export const NYSE_EARLY_CLOSE = new Set(['2026-11-27', '2026-12-24', '2027-11-26']);
+
+/** Days with a question: NYSE full trading days. */
 export function isMarketDay(date: string): boolean {
   const w = weekday(date);
-  return w !== 0 && w !== 6;
+  return w !== 0 && w !== 6 && !NYSE_CLOSED.has(date) && !NYSE_EARLY_CLOSE.has(date);
 }
 
 export function nextMarketDay(date: string, inclusive = false): string {

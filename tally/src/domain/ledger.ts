@@ -1,10 +1,10 @@
 // The ledger. One law: calls can never be edited or deleted.
 // There is deliberately no updateEntry / deleteEntry anywhere in this module.
-import type { MarketFeed } from './market';
+import { CRYPTO, type MarketFeed } from './market';
 import { evaluate, describeSpec } from './resolution';
 import { windowFor } from './time';
 import type {
-  AuditEvent, DayCall, Entry, LedgerState, MetricEvent, MetricKind, Resolution, Side, SourceSpec,
+  AuditEvent, DayCall, Entry, Group, LedgerState, Member, MetricEvent, MetricKind, Resolution, Side, SourceSpec,
 } from './types';
 
 export class LedgerError extends Error {}
@@ -13,8 +13,8 @@ export const MAX_READING = 140;
 export const MIN_CONF = 50;
 export const MAX_CONF = 99;
 
-let seq = 0;
-const uid = (p: string) => `${p}_${Date.now().toString(36)}${(seq++).toString(36)}`;
+const uid = (p: string) => `${p}_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+export const MAX_CREW = 30;
 
 export type Phase = 'upcoming' | 'open' | 'closed' | 'resolved';
 
@@ -56,6 +56,11 @@ export function validateSpec(spec: SourceSpec) {
   if (!/^[A-Z.]{1,10}$/.test(spec.ticker)) throw new LedgerError('Ticker must be uppercase letters');
   if (spec.condition === 'outperform' && !spec.benchmark) throw new LedgerError('Outperform needs a benchmark');
   if (spec.benchmark && spec.benchmark === spec.ticker) throw new LedgerError('Benchmark must differ from ticker');
+  if (spec.benchmark && !/^[A-Z.]{1,10}$/.test(spec.benchmark)) throw new LedgerError('Benchmark must be uppercase letters');
+  if (CRYPTO.has(spec.ticker) && spec.condition !== 'close>prevClose') {
+    throw new LedgerError('Crypto trades 24/7 — use "4:00 PM vs previous 4:00 PM"');
+  }
+  if (spec.benchmark && CRYPTO.has(spec.benchmark)) throw new LedgerError('Benchmark must be a stock or index');
 }
 
 /**
@@ -145,12 +150,17 @@ export function lockEntry(
 
 // ─── Resolution ────────────────────────────────────────────────────────────
 
-/** Auto-resolve every closed, unresolved day against the feed. */
-export function autoResolve(state: LedgerState, feed: MarketFeed, now: Date): LedgerState {
+/**
+ * Auto-resolve every closed, unresolved day against the feed. Real EOD feeds
+ * publish the close a little after 4:00 PM, so a missing bar is only a
+ * failure (handed to the admin backstop) once `graceMs` has passed.
+ */
+export function autoResolve(state: LedgerState, feed: MarketFeed, now: Date, graceMs = 0): LedgerState {
   let next = state;
   for (const day of state.days) {
     if (phaseOf(day, now) !== 'closed' || day.feedFailure) continue;
     const r = evaluate(day.sourceSpec, feed);
+    if (!r.ok && now.getTime() < Date.parse(day.resolvesAt) + graceMs) continue;
     if (!r.ok) {
       next = replaceDay(next, { ...day, feedFailure: r.error });
       next = audit(next, {
@@ -247,4 +257,38 @@ export function closeAppeals(state: LedgerState, dayId: string, actor: string, n
 export function retryFeed(state: LedgerState, dayId: string): LedgerState {
   const day = findDay(state, dayId);
   return replaceDay(state, { ...day, feedFailure: undefined });
+}
+
+// ─── Members & crews ───────────────────────────────────────────────────────
+
+export function addMember(state: LedgerState, member: Member): LedgerState {
+  if (state.members.some((m) => m.id === member.id)) throw new LedgerError('Member exists');
+  const name = member.name.trim();
+  if (name.length < 2 || name.length > 24) throw new LedgerError('Name must be 2–24 characters');
+  if (!/^[a-z0-9_]{2,20}$/.test(member.handle)) throw new LedgerError('Handle must be 2–20 of a–z, 0–9, _');
+  if (state.members.some((m) => m.handle === member.handle)) throw new LedgerError('That handle is taken');
+  return { ...state, members: [...state.members, { ...member, name }] };
+}
+
+export function createGroup(
+  state: LedgerState, input: { id: string; name: string; commissionerId: string; inviteCode: string },
+): LedgerState {
+  const name = input.name.trim();
+  if (name.length < 2 || name.length > 32) throw new LedgerError('Crew name must be 2–32 characters');
+  if (!state.members.some((m) => m.id === input.commissionerId)) throw new LedgerError('Unknown member');
+  if (state.groups.some((g) => g.inviteCode === input.inviteCode)) throw new LedgerError('Invite code collision');
+  const group: Group = { id: input.id, name, memberIds: [input.commissionerId], inviteCode: input.inviteCode, commissionerId: input.commissionerId };
+  return { ...state, groups: [...state.groups, group] };
+}
+
+export function joinGroup(state: LedgerState, inviteCode: string, memberId: string): LedgerState {
+  const g = state.groups.find((x) => x.inviteCode.toUpperCase() === inviteCode.toUpperCase());
+  if (!g) throw new LedgerError('That invite code does not match a crew');
+  if (g.memberIds.includes(memberId)) return state;
+  if (g.memberIds.length >= MAX_CREW) throw new LedgerError('That crew is full');
+  return { ...state, groups: state.groups.map((x) => (x.id === g.id ? { ...x, memberIds: [...x.memberIds, memberId] } : x)) };
+}
+
+export function groupByCode(state: LedgerState, code: string): Group | undefined {
+  return state.groups.find((x) => x.inviteCode.toUpperCase() === code.toUpperCase());
 }

@@ -1,168 +1,143 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import * as L from './domain/ledger';
-import { MockFeed } from './domain/market';
-import { ensureSchedule, seedState, CREW_ID } from './domain/seed';
-import { simulateCrew } from './domain/sim';
-import { etDate, etInstant, nextMarketDay } from './domain/time';
-import type { DayCall, LedgerState, Side, SourceSpec } from './domain/types';
-
-const KEY = 'tally.v1';
-export const ADMIN = 'admin';
-
-interface Persisted {
-  ledger: LedgerState;
-  offsetMs: number;
-  seen: string[]; // day ids whose verdict you've seen
-  joined: boolean; // claimed a seat (accounts-lite)
-  failing: string[]; // demo: tickers the feed refuses
-}
+import { api, ApiError, type AppVM } from './api';
 
 export interface Toast { id: number; text: string; tone: 'ok' | 'err' | 'info' }
 
-const feed = new MockFeed();
-
-function load(): Persisted {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const p = JSON.parse(raw) as Persisted;
-      if (p.ledger?.version === 1) return p;
-    }
-  } catch { /* fresh start */ }
-  return fresh();
-}
-
-function fresh(): Persisted {
-  return { ledger: seedState(feed, new Date()), offsetMs: 0, seen: [], joined: false, failing: [] };
-}
-
-/** The day the Today screen is about: today if it's a market day with a call, else the next one. */
-export function currentDay(state: LedgerState, now: Date): DayCall | undefined {
-  const today = etDate(now);
-  return state.days.find((d) => d.date === today) ?? state.days.find((d) => d.date === nextMarketDay(today, true));
-}
+const INVITE_KEY = 'tally.invite';
+const GROUP_KEY = 'tally.group';
+const seenKey = (memberId: string) => `tally.seen.${memberId}`;
 
 function useStoreValue() {
-  const [p, setP] = useState<Persisted>(load);
-  const [nowMs, setNowMs] = useState(() => Date.now() + p.offsetMs);
+  const [vm, setVm] = useState<AppVM | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [skew, setSkew] = useState(0);
+  const [nowMs, setNowMs] = useState(Date.now());
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const offsetRef = useRef(p.offsetMs);
-  offsetRef.current = p.offsetMs;
-  feed.failing = new Set(p.failing);
-
-  const now = useMemo(() => new Date(nowMs), [nowMs]);
-
-  useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now() + offsetRef.current), 500);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem(KEY, JSON.stringify(p));
-  }, [p]);
-
-  // The clock drives the ledger: schedule, crew, resolution.
-  useEffect(() => {
-    setP((cur) => {
-      let l = ensureSchedule(cur.ledger, now);
-      l = simulateCrew(l, now);
-      l = L.autoResolve(l, feed, now);
-      return l === cur.ledger ? cur : { ...cur, ledger: l };
-    });
-  }, [now]);
+  const [groupId, setGroupIdState] = useState<string | undefined>(() => localStorage.getItem(GROUP_KEY) ?? undefined);
+  const [invite, setInviteState] = useState<string | undefined>(() => sessionStorage.getItem(INVITE_KEY) ?? undefined);
+  const [seen, setSeen] = useState<string[]>([]);
+  const q = useRef({ groupId, invite });
+  q.current = { groupId, invite };
 
   const toast = useCallback((text: string, tone: Toast['tone'] = 'info') => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, text, tone }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3000);
   }, []);
 
-  const pRef = useRef(p);
-  pRef.current = p;
-  /**
-   * Apply a ledger op. Validate against the latest snapshot first so rule
-   * violations surface as toasts; the updater itself never throws.
-   */
-  const exec = useCallback(
-    (fn: (l: LedgerState, now: Date) => LedgerState, ok?: string) => {
-      const t = new Date(Date.now() + offsetRef.current);
+  const accept = useCallback((next: AppVM) => {
+    setVm(next);
+    setSkew(Date.parse(next.serverNow) - Date.now());
+    setLoadError(null);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      accept(await api.state({ group: q.current.groupId, invite: q.current.invite }));
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+    }
+  }, [accept]);
+
+  useEffect(() => {
+    refresh();
+    const poll = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 3000);
+    const tick = setInterval(() => setNowMs(Date.now()), 500);
+    const vis = () => document.visibilityState === 'visible' && refresh();
+    document.addEventListener('visibilitychange', vis);
+    return () => { clearInterval(poll); clearInterval(tick); document.removeEventListener('visibilitychange', vis); };
+  }, [refresh]);
+
+  useEffect(() => { refresh(); }, [groupId, invite, refresh]);
+
+  const meId = vm?.me?.id;
+  useEffect(() => {
+    if (!meId) return setSeen([]);
+    const raw = localStorage.getItem(seenKey(meId));
+    if (raw) return setSeen(JSON.parse(raw));
+    // First time on this device: past verdicts are history, not moments.
+    setSeen([]);
+  }, [meId]);
+
+  /** Run an API call; errors become toasts. */
+  const run = useCallback(
+    async <T,>(fn: () => Promise<T>, ok?: string): Promise<T | undefined> => {
       try {
-        fn(pRef.current.ledger, t);
+        const out = await fn();
+        if (out && typeof out === 'object' && 'serverNow' in (out as object)) accept(out as unknown as AppVM);
+        else await refresh();
+        if (ok) toast(ok, 'ok');
+        return out;
       } catch (e) {
         toast(e instanceof Error ? e.message : String(e), 'err');
-        return false;
+        if (e instanceof ApiError && e.status === 401) await refresh();
+        return undefined;
       }
-      setP((cur) => {
-        try {
-          return { ...cur, ledger: fn(cur.ledger, t) };
-        } catch {
-          return cur;
-        }
-      });
-      if (ok) toast(ok, 'ok');
-      return true;
     },
-    [toast],
+    [accept, refresh, toast],
   );
 
-  const you = p.ledger.youId;
-
-  const actions = {
-    lock: (dayId: string, side: Side, conf: number, reading?: string) =>
-      exec((l, t) => L.lockEntry(l, dayId, { memberId: you, side, conf, reading }, t)),
-    nudge: (dayId: string, targetId: string, name: string) =>
-      exec((l, t) => L.track(l, 'nudge', you, t, { dayCallId: dayId, targetId }), `Nudged ${name}`),
-    trackOpen: (dayId: string) =>
-      setP((cur) =>
-        cur.ledger.metrics.some((m) => m.kind === 'open' && m.dayCallId === dayId && m.memberId === you)
-          ? cur
-          : { ...cur, ledger: L.track(cur.ledger, 'open', you, new Date(Date.now() + offsetRef.current), { dayCallId: dayId }) },
-      ),
-    trackShare: (dayId: string) => exec((l, t) => L.track(l, 'share', you, t, { dayCallId: dayId })),
-    trackInvite: () => exec((l, t) => L.track(l, 'invite', you, t), 'Invite link copied'),
-    appeal: (dayId: string, note: string) => exec((l, t) => L.fileAppeal(l, dayId, you, note, t), 'Appeal filed — a human will review it'),
-    join: (name: string) =>
-      setP((cur) => ({
-        ...cur,
-        joined: true,
-        ledger: { ...cur.ledger, members: cur.ledger.members.map((m) => (m.id === you ? { ...m, name, handle: name.toLowerCase().replace(/[^a-z0-9_]/g, '') || 'you' } : m)) },
-      })),
-    markSeen: (dayId: string) => setP((cur) => ({ ...cur, seen: [...cur.seen, dayId] })),
-
-    // Admin console
-    setQuestion: (date: string, question: string, spec: Omit<SourceSpec, 'date'>) =>
-      exec((l, t) => L.setQuestion(l, { date, question, sourceSpec: spec }, ADMIN, t), `Question set for ${date}`),
-    resolveManual: (dayId: string, outcome: Side, evidence: string) =>
-      exec((l, t) => L.resolveManual(l, dayId, outcome, evidence, ADMIN, t), 'Resolved'),
-    correct: (dayId: string, outcome: Side, evidence: string, reason: string) =>
-      exec((l, t) => L.correctResolution(l, dayId, outcome, evidence, reason, ADMIN, t), 'Correction recorded — scores re-derived'),
-    closeAppeals: (dayId: string) => exec((l, t) => L.closeAppeals(l, dayId, ADMIN, t), 'Appeals closed — resolution upheld'),
-    retryFeed: (dayId: string) => exec((l) => L.retryFeed(l, dayId), 'Retrying feed'),
-    setFailing: (tickers: string[]) => setP((cur) => ({ ...cur, failing: tickers })),
-
-    // Demo lever: move the simulated clock.
-    jumpTo: (date: string, h: number, m: number, s = 0) => {
-      const target = etInstant(date, h, m).getTime() + s * 1000;
-      const offsetMs = target - Date.now();
-      offsetRef.current = offsetMs;
-      setP((cur) => ({ ...cur, offsetMs }));
-      setNowMs(target);
-    },
-    realTime: () => {
-      offsetRef.current = 0;
-      setP((cur) => ({ ...cur, offsetMs: 0 }));
-      setNowMs(Date.now());
-    },
-    reset: () => {
-      const f = fresh();
-      offsetRef.current = 0;
-      setP(f);
-      setNowMs(Date.now());
-      toast('Demo reset', 'info');
-    },
+  const setGroup = (id: string) => {
+    localStorage.setItem(GROUP_KEY, id);
+    setGroupIdState(id);
+  };
+  const setInvite = (code: string | undefined) => {
+    if (code) sessionStorage.setItem(INVITE_KEY, code);
+    else sessionStorage.removeItem(INVITE_KEY);
+    setInviteState(code);
   };
 
-  return { ...p, now, toasts, toast, actions, groupId: CREW_ID, feedName: feed.name };
+  const actions = {
+    refresh,
+    lock: (dayId: string, side: 'yes' | 'no', conf: number, reading?: string) => run(() => api.lock({ dayId, side, conf, reading })),
+    nudge: (dayId: string, targetId: string, name: string) => run(() => api.nudge(dayId, targetId), `Nudged ${name}`),
+    trackOpen: (dayId: string) => api.track('open', dayId).catch(() => {}),
+    trackShare: (dayId: string) => api.track('share', dayId).catch(() => {}),
+    trackInvite: () => api.track('invite').catch(() => {}),
+    appeal: (dayId: string, note: string) => run(() => api.appeal(dayId, note), 'Appeal filed — a human will review it'),
+    authStart: (phone: string) => run(() => api.authStart(phone)),
+    authVerify: async (phone: string, code: string, name?: string) => {
+      const out = await run(() => api.authVerify({ phone, code, name, invite: q.current.invite }), 'Welcome to Tally');
+      if (out) {
+        if (out.group) setGroup(out.group.id);
+        setInvite(undefined);
+      }
+      return out;
+    },
+    logout: async () => {
+      await run(() => api.logout(), 'Signed out');
+      localStorage.removeItem(GROUP_KEY);
+      setGroupIdState(undefined);
+    },
+    createGroup: async (name: string) => {
+      const out = await run(() => api.createGroup(name), 'Crew created — share the invite link');
+      if (out) setGroup(out.groupId);
+      return out;
+    },
+    joinGroup: async (code: string) => {
+      const out = await run(() => api.joinGroup(code), 'Joined the crew');
+      if (out) { setGroup(out.groupId); setInvite(undefined); }
+      return out;
+    },
+    setGroup,
+    setInvite,
+    markSeen: (ids: string[]) => {
+      if (!meId) return;
+      const next = [...new Set([...seen, ...ids])];
+      localStorage.setItem(seenKey(meId), JSON.stringify(next));
+      setSeen(next);
+    },
+    demoClock: (b: { date: string; h: number; m: number; s?: number } | { real: true }) => run(() => api.demo.clock(b)),
+    demoReset: async () => {
+      await run(() => api.demo.reset(), 'Demo reset');
+      localStorage.removeItem(GROUP_KEY);
+      setGroupIdState(undefined);
+    },
+    run,
+  };
+
+  const now = useMemo(() => new Date(nowMs + skew), [nowMs, skew]);
+  return { vm, loadError, now, toasts, toast, actions, seen, invite };
 }
 
 type Store = ReturnType<typeof useStoreValue>;
@@ -177,6 +152,13 @@ export function useStore() {
   const s = useContext(Ctx);
   if (!s) throw new Error('StoreProvider missing');
   return s;
+}
+
+/** Same as useStore, for screens that only render once the first state has loaded. */
+export function useVM() {
+  const s = useStore();
+  if (!s.vm) throw new Error('VM not loaded');
+  return { ...s, vm: s.vm };
 }
 
 export function useRoute(): [string, (r: string) => void] {
