@@ -34,6 +34,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import Stripe from 'npm:stripe@17';
+import { withinRateLimit } from '../_shared/rate_limit.ts';
 
 Deno.serve(async req => {
   if (req.method !== 'POST') {
@@ -49,6 +50,27 @@ Deno.serve(async req => {
   const { data: userData, error: userErr } = await userClient.auth.getUser();
   if (userErr || !userData.user) {
     return new Response(JSON.stringify({ error: 'Not authenticated' }), { status: 401 });
+  }
+
+  // MVP_BUILD_PLAN.md Step 8 audit (2026-11-29): this function had no
+  // rate limiting at all -- release-document and the two no-session
+  // edge functions (share-view, share-sign) already use the shared
+  // limiter (supabase/functions/_shared/rate_limit.ts), checkout was
+  // the one paywall-adjacent endpoint Step 8's own "rate limits on
+  // checkout/release" line names that didn't. Keyed on the caller's
+  // user id (this endpoint requires a session, unlike the two
+  // no-session functions above, which key on IP instead) -- bounds how
+  // many Checkout Sessions one account can create per minute, which
+  // bounds the cost of a script that just calls this in a loop without
+  // ever completing a real payment. Fails open on a DB error, same as
+  // every other call site of this helper (see rate_limit.ts's own
+  // comment for why).
+  const dbUrl = Deno.env.get('SUPABASE_DB_URL');
+  if (dbUrl) {
+    const allowed = await withinRateLimit(dbUrl, `checkout-session:${userData.user.id}`, 10);
+    if (!allowed) {
+      return new Response(JSON.stringify({ error: 'Too many requests. Please wait a moment and try again.' }), { status: 429 });
+    }
   }
 
   let body: { documentId?: string; successUrl?: string; cancelUrl?: string };

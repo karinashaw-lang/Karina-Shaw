@@ -7550,3 +7550,163 @@ documents / 6630 clauses, 4993 authority / 1637 drafting, 11698
 citations). Golden fixture regenerated
 (`node tests/golden/golden.js --update`) and re-checked in check mode;
 both pass.
+
+## 2026-11-29 — MVP_BUILD_PLAN.md Step 8 audit: Stripe webhook/refund/abuse-control completeness
+
+Audit-then-fix pass over `stripe-webhook`, `create-checkout-session`,
+`create-portal-session`, and `admin-refund` against Step 8's checklist,
+plus the entitlements/rate_limits migrations. Findings as they stood
+before this session's changes, each confirmed by reading the actual
+code rather than assumed from the build plan's own wording:
+
+1. **Webhook events handled, with signature verification.** Real and
+   correct: `constructEventAsync` with Stripe's SubtleCrypto provider,
+   missing-signature and bad-signature both rejected with 400 before
+   any handler runs (`stripe-webhook/index.ts`). `invoice.paid`,
+   `invoice.payment_failed`, `customer.subscription.updated`/`deleted`
+   are deliberately NOT handled -- correctly so, not a gap: this
+   project's 2026-11-19 reversal back to per-document, one-time
+   purchase (see that date's own entry below) means Stripe never
+   generates those event types for this product's checkout flow at
+   all (no Invoice object, no Subscription object, for a plain
+   `mode: 'payment'` Checkout Session). Confirmed against
+   `config/pricing.json` (`model: "per_document"`,
+   `subscription.active: false`) and `PRICING_OPTIONS.md`'s own Option
+   A writeup, not assumed from the Step 8 checklist's wording, which
+   predates that reversal.
+2. **Idempotency ("stored event ids; replays are no-ops") -- PARTIAL,
+   now fixed.** The existing handlers were idempotent *in effect*
+   (the `checkout.session.completed` upsert is keyed on the Checkout
+   Session id via a unique index; the refund/dispute handlers just
+   re-set a status, a no-op to repeat) but there was no literal
+   stored-event-id ledger -- an emergent property of each handler, not
+   the mechanism Step 8's own text asks for, and one accidental future
+   handler away from not holding. Fixed: new
+   `public.stripe_webhook_events` table
+   (`supabase/migrations/20261129000000_stripe_webhook_idempotency.sql`,
+   RLS enabled with no policies, same shape as the existing
+   `rate_limits` table) plus `claimEvent()` in the new
+   `supabase/functions/_shared/webhook_idempotency.mjs`, called first
+   thing inside the webhook's try block, before any event-type
+   branch -- a replay of an already-claimed event id now acks
+   (`{duplicate: true}`) without reprocessing anything.
+3. **A real bug found in `charge.dispute.created`'s correlation
+   logic, not just a completeness gap.** The handler read the
+   payment_intent id via `(event.data.object as Dispute).charge.payment_intent`
+   -- but Stripe delivers a Dispute's `charge` field as a bare charge-id
+   *string* unless the webhook endpoint specifically requests
+   `expand: ['data.object.charge']` (this one doesn't), and a string
+   has no `.payment_intent` property. In practice this meant every
+   real `charge.dispute.created` event would most likely have logged
+   "no resolvable payment_intent id" and revoked nothing -- the
+   dispute-handling requirement Step 8 and `MVP_SPEC.md` both name was
+   silently inert. Fixed by reading `payment_intent` directly off the
+   Dispute object instead (Stripe's own documented field, not nested
+   under `charge`) -- same fix applied to the new
+   `charge.dispute.closed` handler below, which reads the same field.
+4. **Disputes: flagged and revoked pending review -- but with no path
+   back if the dispute resolved for the merchant. Now fixed.** The
+   existing `status -> 'disputed'` on `charge.dispute.created` already
+   matched Step 8's "pending review" wording (not a permanent
+   `'refunded'`-equivalent state) -- but nothing ever moved a row OUT
+   of `'disputed'`, so a dispute the merchant *won* left the buyer's
+   access revoked forever, exactly the outcome "pending review" is
+   supposed to avoid. Added a `charge.dispute.closed` handler:
+   `dispute.status === 'won'` restores `status -> 'active'`; any other
+   closed status (`'lost'`, `'warning_closed'`, etc.) finalizes it to a
+   new `'disputed_lost'` status, added to `entitlements`'s check
+   constraint in
+   `supabase/migrations/20261129000001_entitlements_dispute_resolution.sql`,
+   distinct from `'refunded'` (which implies an actual
+   `charge.refunded` event, not a dispute outcome won by default).
+   That same migration adds `dispute_reason`/`disputed_at` columns so
+   a dispute's own Stripe reason is visible on the entitlement row --
+   the smallest real version of "flag the account" this project's
+   actual schema supports today, since there is no separate
+   accounts/profiles table at all (confirmed by grepping every
+   migration), only `auth.users` and `entitlements`. Whether a dispute
+   should ever do more than that (block future purchases, require
+   manual approval) is a product decision left to `OWNER_TODO.md` item
+   16, not invented here.
+5. **Refunds: the 30-day guarantee path, the admin action, and
+   automatic revocation on refund.** The admin action and automatic
+   revocation are real and correct: `admin-refund` is gated by a
+   shared `ADMIN_API_SECRET` (no admin-role system exists yet, per
+   `MVP_SPEC_STATUS.md`'s own earlier audit), calls
+   `stripe.refunds.create`, and deliberately does NOT touch
+   `public.entitlements` itself -- `stripe-webhook`'s own
+   `charge.refunded` handler is left as the single writer, so the
+   webhook's real signed event is still what actually revokes access,
+   not this function's own belief that Stripe accepted the refund
+   request. The "30-day guarantee" *policy* itself is not yet decided,
+   not a code gap: `config/pricing.json`'s `refundPolicy.windowDays`
+   is still `null`, already flagged as an open owner decision in
+   `OWNER_TODO.md` item 8 before this session. `admin-refund` does not
+   enforce any date window server-side either way -- reasonable, since
+   it's an admin-discretion action, not a self-service one, but worth
+   noting it will keep working unchanged whatever window the owner
+   eventually picks; nothing to build until that number exists.
+6. **Customer portal: subscription management, receipts, payment
+   methods.** `create-portal-session` opens Stripe's real Billing
+   Portal for the caller's own `stripe_customer_id`, looked up via the
+   caller's own RLS-scoped client (not service-role) so it can never
+   open another user's portal. "Subscription management" doesn't
+   apply (no subscriptions exist); receipts/payment methods depend on
+   the portal configuration's own dashboard toggles, which is a
+   Stripe Dashboard setting, not something this code controls. Done,
+   as scoped to what this product actually sells.
+7. **California Automatic Renewal Law requirements.** Re-confirmed, not
+   re-opened, as not applicable: this product has no subscription or
+   auto-renewing charge today (`config/pricing.json`'s `model` is
+   `"per_document"`; `subscription.active` is `false`), and
+   `PRICING_OPTIONS.md`'s own Option A writeup names avoiding this
+   exact compliance surface as *why* Option A was chosen over the
+   subscription model on 2026-11-19. Building a consent checkbox,
+   renewal-reminder email, or an "as easy to cancel as to sign up" flow
+   for a product with nothing that auto-renews would be inventing
+   scope this audit wasn't asked to invent. `create-checkout-session`
+   still requires Stripe's own `consent_collection.terms_of_service`
+   acceptance on every purchase regardless, as ordinary good practice
+   for any purchase, per that function's own existing comment.
+8. **Abuse controls: rate limits on checkout/release, per-entitlement
+   download limits, anomaly alerts.** `release-document` already rate
+   -limits by IP (`withinRateLimit`, limit 20/min); `create-checkout-session`
+   had NO rate limiting at all -- fixed, now rate-limited by caller
+   user id (limit 10/min; this endpoint requires a session, unlike
+   `release-document`/`share-view`/`share-sign`, which key on IP for
+   lack of one). Per-entitlement download limits are real and already
+   enforced: `exports_used`/`exports_allowed` on `entitlements`,
+   checked in `has_active_entitlement()` and incremented by
+   `release-document` via `increment_exports_used()` -- this was
+   already built (2026-11-20), not part of this session's changes.
+   Anomaly alerts do not exist in any form -- no defined threshold, no
+   notification channel. Left unbuilt and flagged in `OWNER_TODO.md`
+   item 16 rather than invented, since both "what counts as an
+   anomaly" and "where should an alert go" are product decisions, not
+   something to guess silently.
+
+**New files:**
+`supabase/functions/_shared/webhook_idempotency.mjs` (pure,
+Deno/Node-agnostic -- same `.mjs`-with-no-Deno-imports pattern
+`document_engine.mjs` already uses, specifically so it unit-tests from
+Node with a mocked `sql` function and mocked Stripe events, no real
+Stripe/Postgres/Deno needed);
+`supabase/migrations/20261129000000_stripe_webhook_idempotency.sql`;
+`supabase/migrations/20261129000001_entitlements_dispute_resolution.sql`
+(both written, NOT applied to any live project -- this session has no
+`apply_migration`/`execute_sql` authorization for this task);
+`tests/stripe/test_webhook_idempotency.js` (new, wired into
+`ci.yml`'s regression job).
+
+**Verification:** `python3 tools/validate_corpus.py` passes (unchanged
+by this session -- no corpus file touched).
+`node tools/regression.js` passes.
+`node tests/stripe/test_webhook_idempotency.js` passes (new test, 14/14
+checks). `node tests/auth_roundtrip.js` and the two migrations were not
+re-run against a live project for the same reason every other Stripe/
+Supabase-network item in this file is marked unverified from this
+sandbox: no live Stripe test-mode keys or Supabase network access
+exist here (see this file's many earlier entries making the same
+point for `release-document`, `stripe-webhook`, etc.) -- logic was
+traced by hand against Stripe's and Postgres's documented behavior,
+same as every other edge function in this project.

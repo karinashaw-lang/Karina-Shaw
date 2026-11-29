@@ -6,7 +6,7 @@
 // STRIPE_WEBHOOK_SECRET secrets configured for this function are what
 // decide that, never a flag in this code.
 //
-// Acts on three event types:
+// Acts on four event types:
 //   checkout.session.completed -- grants the entitlement. Fires once
 //     per successful one-time-payment Checkout Session (mode:
 //     'payment'); this project no longer creates subscriptions, so
@@ -24,6 +24,25 @@
 //     (status -> 'disputed'), per MVP_SPEC.md's dispute-handling
 //     requirement: cut off access as soon as a dispute opens, not
 //     only once it resolves against the business.
+//   charge.dispute.closed -- added in the 2026-11-29 Step 8 audit.
+//     'disputed' above is deliberately a pending-review state, not a
+//     permanent one -- this is what actually resolves it: 'won'
+//     restores the entitlement (status -> 'active'); any other closed
+//     status makes the revocation permanent (status -> 'disputed_lost').
+//     Without this handler, a dispute the merchant won left the
+//     buyer's access revoked forever, which is exactly the outcome
+//     Step 8's "pending review" wording means to avoid.
+//
+// Idempotency (2026-11-29 Step 8 audit): every event id is claimed in
+// public.stripe_webhook_events (on conflict do nothing) before any
+// handler runs -- see _shared/webhook_idempotency.mjs's claimEvent.
+// The handlers above were already idempotent in effect (the
+// checkout.session.completed upsert is keyed on the Checkout Session
+// id; the status updates are no-ops to re-apply), but that was an
+// emergent property of each handler, not a stored-event-id ledger the
+// way this project's own build plan asks for -- this claim is the
+// literal mechanism, and it's the first thing that runs, so it also
+// protects any future handler that isn't naturally idempotent.
 //
 // Signature verification uses constructEventAsync with Stripe's own
 // SubtleCrypto provider -- Deno's runtime has WebCrypto, not Node's
@@ -41,6 +60,7 @@
 
 import Stripe from 'npm:stripe@17';
 import postgres from 'npm:postgres@3';
+import { claimEvent, disputeClosedOutcome } from '../_shared/webhook_idempotency.mjs';
 
 const cryptoProvider = Stripe.createSubtleCryptoProvider();
 
@@ -81,6 +101,16 @@ Deno.serve(async req => {
 
   const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!);
   try {
+    // Idempotency: claim this event id before any handler below runs.
+    // A replay of an event this function has already started
+    // processing (Stripe's own retry after a timeout, or the same
+    // event delivered twice) acks here and goes no further -- see
+    // this file's header comment and _shared/webhook_idempotency.mjs.
+    const isNewEvent = await claimEvent(sql, event);
+    if (!isNewEvent) {
+      return ack({ duplicate: true, eventId: event.id, eventType: event.type });
+    }
+
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object as Stripe.Checkout.Session;
       if (session.mode !== 'payment') {
@@ -119,35 +149,85 @@ Deno.serve(async req => {
       return ack({ granted: true });
     }
 
-    if (event.type === 'charge.refunded' || event.type === 'charge.dispute.created') {
-      const charge =
-        event.type === 'charge.dispute.created'
-          ? ((event.data.object as Stripe.Dispute).charge as Stripe.Charge | string)
-          : (event.data.object as Stripe.Charge);
+    if (event.type === 'charge.refunded') {
+      const charge = event.data.object as Stripe.Charge;
       const paymentIntentId =
-        typeof charge === 'string'
-          ? null
-          : typeof charge.payment_intent === 'string'
-            ? charge.payment_intent
-            : (charge.payment_intent?.id ?? null);
+        typeof charge.payment_intent === 'string' ? charge.payment_intent : (charge.payment_intent?.id ?? null);
       if (!paymentIntentId) {
-        console.error(`${event.type} with no resolvable payment_intent id`);
+        console.error('charge.refunded with no resolvable payment_intent id');
         return ack({ ignored: 'no payment_intent id' });
       }
-      const newStatus = event.type === 'charge.refunded' ? 'refunded' : 'disputed';
       const result = await sql`
         update public.entitlements
-        set status = ${newStatus}, updated_at = now()
+        set status = 'refunded', updated_at = now()
         where stripe_payment_intent_id = ${paymentIntentId}
       `;
       if (result.count === 0) {
-        // Not an error -- a refund/dispute on a charge this project
-        // never granted an entitlement for (a test charge created by
-        // hand, a charge that failed before checkout.session.completed
-        // ever fired) has nothing to revoke. Logged, not retried.
-        console.error(`${event.type}: no entitlement row found for payment_intent`, paymentIntentId);
+        // Not an error -- a refund on a charge this project never
+        // granted an entitlement for (a test charge created by hand,
+        // a charge that failed before checkout.session.completed ever
+        // fired) has nothing to revoke. Logged, not retried.
+        console.error('charge.refunded: no entitlement row found for payment_intent', paymentIntentId);
       }
       return ack({ revoked: result.count > 0 });
+    }
+
+    if (event.type === 'charge.dispute.created') {
+      // event.data.object here is a Dispute, not a Charge -- it has
+      // its own top-level `payment_intent` field (Stripe's documented
+      // Dispute object shape), so this reads it directly rather than
+      // through `.charge.payment_intent` the way the sibling
+      // charge.refunded branch above does for an actual Charge object.
+      // The previous version of this handler went through `.charge`,
+      // which Stripe delivers as a bare charge-id *string* unless this
+      // webhook endpoint specifically requests
+      // `expand: ['data.object.charge']` (it doesn't) -- a string has
+      // no `.payment_intent` property, so that version silently
+      // dropped every real dispute event as "no resolvable
+      // payment_intent id" rather than revoking anything. Found and
+      // fixed in the 2026-11-29 Step 8 audit.
+      const dispute = event.data.object as Stripe.Dispute;
+      const paymentIntentId =
+        typeof dispute.payment_intent === 'string' ? dispute.payment_intent : (dispute.payment_intent?.id ?? null);
+      if (!paymentIntentId) {
+        console.error('charge.dispute.created with no resolvable payment_intent id');
+        return ack({ ignored: 'no payment_intent id' });
+      }
+      const result = await sql`
+        update public.entitlements
+        set status = 'disputed', updated_at = now(), dispute_reason = ${dispute.reason ?? null}, disputed_at = now()
+        where stripe_payment_intent_id = ${paymentIntentId}
+      `;
+      if (result.count === 0) {
+        console.error('charge.dispute.created: no entitlement row found for payment_intent', paymentIntentId);
+      }
+      return ack({ revoked: result.count > 0 });
+    }
+
+    if (event.type === 'charge.dispute.closed') {
+      // Added in the 2026-11-29 Step 8 audit -- see this file's header
+      // comment. Only ever moves a row OUT of 'disputed' (the pending-
+      // review state charge.dispute.created put it in); a row already
+      // moved on by a separate event (refunded, or a duplicate/
+      // out-of-order delivery of this same dispute's closure) is left
+      // alone rather than blindly overwritten.
+      const dispute = event.data.object as Stripe.Dispute;
+      const paymentIntentId =
+        typeof dispute.payment_intent === 'string' ? dispute.payment_intent : (dispute.payment_intent?.id ?? null);
+      if (!paymentIntentId) {
+        console.error('charge.dispute.closed with no resolvable payment_intent id');
+        return ack({ ignored: 'no payment_intent id' });
+      }
+      const newStatus = disputeClosedOutcome(dispute.status);
+      const result = await sql`
+        update public.entitlements
+        set status = ${newStatus}, updated_at = now()
+        where stripe_payment_intent_id = ${paymentIntentId} and status = 'disputed'
+      `;
+      if (result.count === 0) {
+        console.error('charge.dispute.closed: no disputed entitlement row found for payment_intent', paymentIntentId);
+      }
+      return ack({ resolved: result.count > 0, outcome: newStatus, disputeStatus: dispute.status });
     }
 
     // Every other subscribed event type (payment_intent.*, customer.*,

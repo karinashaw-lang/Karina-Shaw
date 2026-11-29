@@ -580,3 +580,63 @@ aren't turned on for this deployment yet" mode as every environment
 this session has tested in. A custom domain can be layered on top
 later (a `CNAME` file plus a DNS record) without touching this
 workflow.
+
+## 16. MVP_BUILD_PLAN.md Step 8 audit (2026-11-29): one dashboard setting only you can change, and two product decisions this session didn't make for you
+
+This session audited `stripe-webhook`, `create-checkout-session`,
+`create-portal-session`, and `admin-refund` against Step 8's checklist
+and fixed the concrete code gaps it found (a real stored-event-id
+idempotency ledger, a `charge.dispute.created` bug that read the
+payment_intent id from the wrong field and would have silently dropped
+most real dispute events, `charge.dispute.closed` handling so a dispute
+the merchant *wins* doesn't leave the buyer's access revoked forever,
+and rate limiting on `create-checkout-session`, which had none). Full
+details in `DECISIONS.md`'s 2026-11-29 entry. Three things are left
+that are either only yours to do or need your decision, not this
+session's:
+
+- **Add `charge.dispute.closed` to this webhook endpoint's subscribed
+  events in the Stripe Dashboard** (Developers -> Webhooks -> this
+  endpoint -> "Select events"), test mode first. The new handler in
+  `stripe-webhook/index.ts` does nothing until Stripe is actually told
+  to send that event type -- same one-time dashboard step `STRIPE_PRICE_ID`
+  and `ADMIN_API_SECRET` already needed (item 8b above), just a
+  different setting, and not something this session's secrets could do
+  on your behalf.
+- **Whether a dispute should ever affect more than the one entitlement
+  it's on.** Today a dispute flags and revokes exactly the entitlement
+  row the disputed charge paid for (now with `dispute_reason`/
+  `disputed_at` recorded on that row for your own review) -- there is
+  no broader "flagged account" concept, because there is no
+  accounts/profiles table at all yet, only `auth.users` and
+  `entitlements` (confirmed by grepping every migration). If you want
+  a second dispute from the same buyer to do something *more* --
+  block future purchases, require manual approval, email you -- that's
+  a real product decision (a threshold, a consequence, possibly a new
+  table) this session isn't making up on its own. Flag it here rather
+  than guess.
+- **Anomaly alerts (Step 8's last abuse-control line) are not built at
+  all.** Per-entitlement download limits exist and are enforced
+  (`exports_used`/`exports_allowed`, checked in
+  `has_active_entitlement()`, incremented by `release-document`);
+  checkout/release rate limiting now exists on every edge function
+  Step 8 names. "Anomaly alerts" has no agreed definition yet, though
+  — what counts as an anomaly (a burst of checkouts from one card in
+  one day? an unusual refund/dispute rate? something else), and where
+  an alert should go (an email to you, a Slack webhook, a dashboard
+  line) are both your call, not something to invent and ship silently.
+  Once you pick both, the shape to build on is the same `rate_limits`-
+  style table/edge-function pattern already used here.
+
+Separately, re-confirmed rather than re-opened: the California
+Automatic Renewal Law checklist (affirmative-consent checkbox,
+acknowledgment email, cancellation in ≤2 clicks, a pre-renewal
+reminder email) stays not-applicable, because this product has no
+subscription or auto-renewing product today -- `config/pricing.json`'s
+`model` is `"per_document"`, `subscription.active` is `false`, and
+`PRICING_OPTIONS.md`'s own Option A writeup names "no recurring
+billing, so no California Automatic Renewal Law exposure at all" as
+the reason Option A was chosen. This matches item 8's existing note
+above; nothing new to decide here unless a subscription add-on
+(Option C) is revisited later, at which point the renewal-law
+checklist becomes live again, not before.

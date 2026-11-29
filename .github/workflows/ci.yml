@@ -169,6 +169,8 @@ jobs:
         run: node tests/tools/test_error_report_summary.js
       - name: Run contract_matcher unit tests
         run: node tests/contract_matcher/test_contract_matcher.js
+      - name: Run stripe-webhook idempotency/dispute-resolution unit tests
+        run: node tests/stripe/test_webhook_idempotency.js
       - name: Run eval_contract_reader.js
         run: node tools/eval_contract_reader.js
       - run: npx playwright install --with-deps chromium
