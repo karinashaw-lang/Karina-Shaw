@@ -8017,3 +8017,147 @@ and the new `node tests/drift/drift_hash.js` (15/15) all pass.
 `deno` binary in this sandbox to typecheck the new edge function
 itself, so it was reviewed by hand against `send-review-requests`'
 already-proven shape instead, exactly as its own header comment says.
+
+## 2026-11-29 — MVP_BUILD_PLAN.md Step 17: share-view/share-sign owner notifications
+
+**Task:** "Extend share-view/share-sign: email the sender when the
+recipient first views and when they sign. Facts only: document title,
+event, timestamp... repeat views don't spam." (Step 17.1/17.4) and
+make per-document sent/viewed/signed status queryable for a dashboard
+(Step 17.2, with the dashboard page itself out of scope for this
+change -- a separate task).
+
+**The sender is identified the same way account.js already reads it
+back:** `public.document_shares.owner_id -> auth.users(id)`. Both
+edge functions already select `owner_id` (`share-sign` always did;
+`share-view` now does too) and resolve it to a real email with
+`admin.auth.admin.getUserById(owner_id)` -- the Admin Auth API, the
+same supabase-js call `delete-account/index.ts` already uses to reach
+`auth.users`, not a raw SQL join, since both functions use the
+supabase-js client (not the `postgres` driver `send-review-requests`/
+`send-soi-reminders`/`send-drift-alerts` use) and `auth.users` isn't a
+`public` table a PostgREST `.from()` call can reach.
+
+**Dedup -- the actual subject of Step 17's acceptance line:**
+Viewing and signing need different mechanisms, because they're
+different shapes of event:
+
+- *Viewed:* a brand-new column, `public.document_shares.first_viewed_at`
+  (`supabase/migrations/20261130000001_document_shares_first_viewed_at.sql`,
+  written, NOT applied to any project -- same discipline as every
+  other migration this session). `share-view/index.ts` claims it
+  ATOMICALLY (`update ... where first_viewed_at is null returning id`)
+  *before* attempting the notification send -- the opposite order from
+  `send-review-requests`/`send-soi-reminders`/`send-drift-alerts`,
+  which each mark their own sent-at column only *after* a successful
+  send. Those three are cron-driven batch jobs with a next run to
+  retry a failed send on; `share-view` has no scheduled retry at all
+  (it runs once per real page load), so a plain read-then-write here
+  would leave an actual race -- two near-simultaneous opens of a
+  brand-new link (a double page-load, a prefetch) could both read the
+  column as null and both send. Claiming first and sending second
+  trades "a send that fails is a missed notification, not a possible
+  duplicate" for the guarantee Step 17 actually asks for ("repeat
+  views don't spam").
+- *Signed:* no new column at all. `document_signatures` already has
+  no DB-level unique constraint on `share_id`, but `share-sign/index.ts`
+  already ran its own pre-insert existing-signature check (a share
+  that's already signed gets a 409, never a second row) before this
+  change -- so every signature insert that actually succeeds is,
+  by construction, the first and only one for that share, and
+  therefore every "signed" email this sends is already the one and
+  only one. Nothing new to track.
+
+Both dedup decisions are pulled into a new, plain-ESM, dependency-free
+module, `supabase/functions/_shared/share_notify.mjs`
+(`claimFirstView(admin, shareId)` / `canSign(admin, shareId)`,
+replacing what was inline code in each function with calls to the
+same two functions) -- the same "factor the decision out of the Deno
+handler into `_shared/*.mjs` so a plain Node test can exercise the
+real logic against a minimal mock client" pattern
+`supabase/functions/_shared/webhook_idempotency.mjs`'s
+`claimEvent(sql, event)` already established for
+`stripe-webhook/index.ts` (see that file's own header). The module
+also holds the two email builders, `buildShareViewedEmail()` /
+`buildShareSignedEmail()`.
+
+**The notifications themselves** are deliberately best-effort and
+never block the recipient-facing action they're attached to: a
+missing secret or a failed Resend call is `console.error`'d and
+swallowed in both functions, never surfaced to the recipient and
+never a reason to re-raise. For `share-view` this matters because the
+function's real job is serving the document to whoever has the link;
+for `share-sign` it matters even more, since by the time the
+notification code runs the signature has *already* been recorded --
+a notification failure there must never read back as a signing
+failure. Gated on the same four `RESEND_API_KEY` /
+`RESEND_FROM_ADDRESS` / `OWNER_REPLY_TO_EMAIL` / `OWNER_MAILING_ADDRESS`
+secrets `send-review-requests` established (15 U.S.C. § 7704's
+physical-address requirement included) -- reused by the same names,
+not invented again, same as `send-drift-alerts`/`send-soi-reminders`
+before this. Email copy is facts only: document title, which event,
+and a UTC timestamp -- nothing about what either party should do
+beyond pointing back at the account page by name, the same low-key
+phrasing `send-drift-alerts`' own `buildEmail()` already uses.
+
+**Dashboard data (Step 17.2), no dashboard built:** `account.js`'s
+existing `renderSharedDocuments()` query (the same one that already
+joins `document_shares`/`document_signatures` to render "Shared for
+signature") now also selects `first_viewed_at`, so per-share
+sent/viewed/signed status is already queryable through the one
+account-data path this app has, for whatever page eventually renders
+it -- no new query shape, no UI added here, per the task's own scope
+note that a separate effort is building `/dashboard`.
+
+**Privacy (Rule 12):** no analytics event of any kind is added by
+this change -- `trackEvent()`'s call sites in `app.js`/`account.js`
+are untouched, and neither edge function writes to
+`analytics_events`. No recipient-identifying data (signer IP,
+signature image, answers) appears in either email; the viewed/signed
+emails state only title, event, and timestamp, confirmed by a test
+assertion that the signed email's text contains none of
+`share_id`/`owner_id`/`signature_data`/`signer_ip`.
+
+**`tests/share/share_notify.js`** (new, 24/24 passing) is the real,
+executable proof: imports `share_notify.mjs` unmodified (not a
+reimplementation) and runs it against a minimal in-memory mock
+`admin` client implementing only the chained methods
+`claimFirstView`/`canSign` actually call. A seeded share's first view
+claims the slot; a second and third view of the same link never
+re-claim (exactly one email-worthy view across three opens); a second,
+independent share claims its own slot unaffected by the first share's
+state; an unsigned share can be signed once (one more notification),
+and every check after that stays false. Both email builders are
+checked for the right title/event/timestamp and reply-to/mailing-
+address footer, and scanned against the real
+`lint/advisory_phrases.json` list (loaded and checked programmatically,
+not copied into a smaller inline regex) for zero hits.
+
+**Verification:** `python3 tools/validate_corpus.py` (passed, 747
+documents/6668 clauses, unchanged by this change), `python3
+lint/copy_lint.py` (passed -- this change's new copy lives in
+`supabase/functions/share-view`/`share-sign`/`_shared/share_notify.mjs`,
+none of which `copy_lint.py`'s `SCAN_FILES` covers, same as every
+other edge function besides `send-review-requests` per that script's
+own documented scope decision; checked `lint/advisory_phrases.json`'s
+list against the new email copy by hand regardless, and again inside
+the new test itself, which is stronger than the by-hand check and
+runs on every future change to this copy), and the new
+`node tests/share/share_notify.js` (24/24). `node --check account.js`
+passes. `node tools/regression.js` and `node tests/share/sign_page.js`
+both need a local static server on `localhost:8933`
+(`python3 -m http.server 8933 &`, per `tools/regression.js`'s own
+header comment) that this sandbox's permission policy refused to let
+this session start (starting a backgrounded/listening process was
+blocked as "Undermining Oversight"); neither was run this time as a
+result. Nothing in this change touches `index.html`, `app.js`, or any
+corpus/category data those two checks exercise -- it's confined to
+`supabase/functions/share-view`, `supabase/functions/share-sign`,
+the new `supabase/functions/_shared/share_notify.mjs`, one new
+migration, one `account.js` `.select()` string, and the new test --
+so a regression in either check from this change specifically is
+very unlikely, but it wasn't *proven* unaffected the way the rest of
+this change's gates were. No `deno` binary in this sandbox to
+typecheck either edge function directly, so both were reviewed by
+hand against their own prior, already-proven shape instead, the same
+disclaimer every edge function change this session has made.

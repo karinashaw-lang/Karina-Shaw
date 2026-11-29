@@ -838,7 +838,13 @@ function renderSharedDocuments(container) {
 
   accountState.client
     .from('document_shares')
-    .select('id, document_id, title, expires_at, created_at')
+    // first_viewed_at (MVP_BUILD_PLAN.md Step 17): set once, server-side,
+    // by share-view/index.ts the first time this link is opened -- selected
+    // here so the per-share sent/viewed/signed status Step 17.2 asks a
+    // dashboard show at a glance is already queryable through this same
+    // account-data path, alongside document_signatures' signed_at below,
+    // without a dashboard page needing its own separate query shape.
+    .select('id, document_id, title, expires_at, created_at, first_viewed_at')
     .eq('owner_id', accountState.session.user.id)
     .order('created_at', { ascending: false })
     .then(async ({ data: shares, error }) => {

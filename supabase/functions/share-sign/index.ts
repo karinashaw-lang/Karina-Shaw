@@ -3,11 +3,80 @@
 // already has a signature is rejected rather than overwritten -- a
 // signing record that could be silently replaced wouldn't be one.
 //
+// MVP_BUILD_PLAN.md Step 17: also emails the share's OWNER (never the
+// signer) once the signature insert below actually succeeds. No
+// separate dedup column is needed the way share-view needs
+// first_viewed_at: the existing-signature check just above the insert
+// already means this code path is reached at most once per share_id,
+// ever, so every email this sends is already, by construction, the
+// one and only "signed" notification for that link. Best-effort and
+// never blocks the response to the signer: a missing secret or a
+// failed Resend call is logged (console.error) and swallowed -- the
+// signature has already been recorded by the time this runs, so a
+// notification failure here must never turn into a signing failure.
+// Same four RESEND_API_KEY/RESEND_FROM_ADDRESS/OWNER_REPLY_TO_EMAIL/
+// OWNER_MAILING_ADDRESS secrets send-review-requests established,
+// reused by the same names; email copy itself lives in
+// ../_shared/share_notify.mjs.
+//
 // NOT invoked from this sandbox, for the same egress-policy reason as
 // every other edge function in this project (see DECISIONS.md).
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { withinRateLimit, callerKey } from '../_shared/rate_limit.ts';
+import { buildShareSignedEmail, canSign } from '../_shared/share_notify.mjs';
+
+async function sendOne(apiKey: string, from: string, to: string, subject: string, text: string): Promise<boolean> {
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ from, to, subject, text }),
+  });
+  if (!res.ok) {
+    console.error(`Resend send failed for recipient (status ${res.status}):`, await res.text());
+    return false;
+  }
+  return true;
+}
+
+// Best-effort only -- the caller swallows whatever this throws, so a
+// notification failure never turns into a signing failure. Four
+// secrets missing just means no notification this time, same
+// CAN-SPAM-driven gate send-review-requests established, reused by
+// name.
+async function notifyOwnerOfSignature(
+  admin: ReturnType<typeof createClient>,
+  share: { owner_id: string; title: string },
+  signerName: string,
+  signedAt: string
+): Promise<void> {
+  const resendApiKey = Deno.env.get('RESEND_API_KEY');
+  const resendFrom = Deno.env.get('RESEND_FROM_ADDRESS');
+  const replyTo = Deno.env.get('OWNER_REPLY_TO_EMAIL');
+  const mailingAddress = Deno.env.get('OWNER_MAILING_ADDRESS');
+  if (!resendApiKey || !resendFrom || !replyTo || !mailingAddress) {
+    console.error('share-sign: owner notification secrets are not configured; skipping signed email');
+    return;
+  }
+
+  const { data: userData, error: userErr } = await admin.auth.admin.getUserById(share.owner_id);
+  if (userErr || !userData?.user?.email) {
+    console.error(`share-sign: could not resolve owner email for owner ${share.owner_id}:`, userErr);
+    return;
+  }
+
+  const { subject, text } = buildShareSignedEmail({
+    title: share.title,
+    signerName,
+    signedAt,
+    replyTo,
+    mailingAddress,
+  });
+  await sendOne(resendApiKey, resendFrom, userData.user.email, subject, text);
+}
 
 Deno.serve(async req => {
   if (req.method !== 'POST') {
@@ -41,7 +110,7 @@ Deno.serve(async req => {
 
   const { data: share, error: shareErr } = await admin
     .from('document_shares')
-    .select('id, owner_id, expires_at')
+    .select('id, owner_id, title, expires_at')
     .eq('token', token)
     .maybeSingle();
 
@@ -53,13 +122,14 @@ Deno.serve(async req => {
     return new Response(JSON.stringify({ error: 'This link has expired.' }), { status: 410 });
   }
 
-  const { data: existing } = await admin
-    .from('document_signatures')
-    .select('id')
-    .eq('share_id', share.id)
-    .maybeSingle();
-
-  if (existing) {
+  // Step 17: canSign() is the same existing-signature check this
+  // function always ran before, just pulled into ../_shared/
+  // share_notify.mjs (see its own comment) so the exact decision that
+  // makes every successful insert below the one-and-only signature for
+  // this share -- and therefore the one-and-only "signed" notification
+  // -- is importable and testable outside a live Deno/Postgres runtime.
+  const signable = await canSign(admin, share.id);
+  if (!signable) {
     return new Response(JSON.stringify({ error: 'This document has already been signed.' }), { status: 409 });
   }
 
@@ -80,6 +150,16 @@ Deno.serve(async req => {
 
   if (insertErr) {
     return new Response(JSON.stringify({ error: insertErr.message }), { status: 500 });
+  }
+
+  try {
+    await notifyOwnerOfSignature(admin, { owner_id: share.owner_id, title: share.title }, inserted.signer_name, inserted.signed_at);
+  } catch (err) {
+    // Logged loudly, never retried, never surfaced to the signer --
+    // the signature above is already recorded either way. See this
+    // function's header for why a notification failure here must
+    // never become a signing failure.
+    console.error(`share-sign: failed to send signed notification for share ${share.id}:`, err);
   }
 
   return new Response(JSON.stringify({ signature: inserted }), {

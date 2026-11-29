@@ -709,3 +709,33 @@ see `supabase/schema.sql`'s own comment) added by hand to any project
 that ran that file before 2026-11-29, the same as any other
 `schema.sql` change -- this session never applies schema changes
 against a live project itself.
+
+## 19. Apply the share-viewed/share-signed notification migration and redeploy `share-view`/`share-sign`
+
+`share-view` and `share-sign` (Phase 7.5, the "share a document by
+link" feature) now also email the share's OWNER -- never the
+recipient -- the first time their link is opened, and again when it's
+signed (MVP_BUILD_PLAN.md Step 17). No new secrets: it reuses the same
+four `RESEND_API_KEY` / `RESEND_FROM_ADDRESS` / `OWNER_REPLY_TO_EMAIL`
+/ `OWNER_MAILING_ADDRESS` secrets items 7/18 above already set up, so
+if those are already configured on this project, there's nothing new
+to add there -- only two mechanical steps:
+
+1. **Apply `supabase/migrations/20261130000001_document_shares_first_viewed_at.sql`**
+   (adds `public.document_shares.first_viewed_at`, which `share-view`
+   uses to send the "opened" email exactly once per link, ever, and
+   which also makes per-share viewed status queryable from the
+   account page alongside `document_signatures.signed_at`). Not
+   applied to any project from this sandbox -- same discipline as
+   every other migration here.
+2. **Redeploy both edge functions** (`share-view`, `share-sign`) so
+   the live versions pick up the notification code -- same
+   `verify_jwt: false` setting they already have today, unchanged.
+
+If the four Resend secrets are NOT yet set on this project at all, set
+them first (**Supabase dashboard → this project → Edge Functions →
+share-view (and share-sign) → Secrets**) -- without them, both
+functions log a warning and simply skip sending the notification;
+viewing and signing a shared document both still work normally either
+way, since the notification is best-effort and never blocks either
+action.
