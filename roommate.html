@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- MVP_BUILD_PLAN.md Step 18C: a deliberately small, separate page,
+       the same reasoning sign.html's own comment gives for itself --
+       a roommate clicking a link they were sent has no Groundtruth
+       account and no reason to download the full app (data/
+       documents.json, data/clauses.json, app.js) just to see one
+       shared expense ledger. Same narrower CSP as sign.html, for the
+       same reason: no vendored PDF/.docx libraries, just config.js,
+       roommate.js's own plain fetch() to the roommate-ledger-view/
+       roommate-ledger-update edge functions, and Google Fonts via
+       styles.css. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.supabase.co; base-uri 'self'; form-action 'self';" />
+  <title>Shared ledger — Groundtruth</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="wordmark">Ground<span>truth</span></div>
+    </div>
+    <section class="screen active" id="screen-roommate">
+      <h1 tabindex="-1">Shared expense ledger</h1>
+      <p class="lede">A plain record of who paid what and the running balances it adds up to — not a legal document, and not a statement of what anyone owes.</p>
+      <div id="roommate-content">Loading…</div>
+    </section>
+    <footer class="legal-footer-nav" aria-label="Legal pages">
+      <a href="privacy.html">Privacy Policy</a>
+      <a href="terms.html">Terms of Service</a>
+    </footer>
+  </div>
+  <script src="config.js"></script>
+  <script src="roommate.js"></script>
+</body>
+</html>

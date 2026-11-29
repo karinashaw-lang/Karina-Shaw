@@ -1,0 +1,33 @@
+{
+  "docId": "rent_receipt",
+  "inputs": {
+    "payerName": "Jordan Alex Lee",
+    "payeeName": "Morgan Lee",
+    "propertyAddress": "123 Main St, Apt 4, Springfield",
+    "paymentAmount": "1,800",
+    "paymentDate": "November 1, 2026",
+    "forPeriod": "November 2026",
+    "remainingBalanceNote": "Recorded: $1,800 from Jordan Alex Lee; $0 remaining for November 2026 per the ledger."
+  },
+  "expectedText": "RENT RECEIPT\nPrepared for Jordan Alex Lee · Morgan Lee\n\nPAYMENT RECORD\nReceipt\n\nMorgan Lee records receiving 1,800 from Jordan Alex Lee on November 1, 2026, for the rental unit at 123 Main St, Apt 4, Springfield, for the rental period of November 2026.\n\nThis receipt records that this specific payment was made. It does not state the total rent due for that period, whether any other amount remains unpaid, or any party's rights or obligations under the Master Lease or any other agreement.\n\nRUNNING LEDGER NOTE (OPTIONAL)\nRecorded: $1,800 from Jordan Alex Lee; $0 remaining for November 2026 per the ledger.\n\nAny running total stated above is a plain record of amounts entered for this rental period by the person who filled in this document. It does not state what amount, if any, is legally owed by any person.\n\nSIGNATURE\nRecorded by: _______________________________________________ Date: _______________\n\nThis receipt is a record kept by the person who filled it in. It is not countersigned by, and does not bind, any other party.\n\n—\nGroundtruth v1 demo · every citation shown links to a real source, labeled Cited, Verified, or Adversarially checked.",
+  "expectedJSON": [
+    {
+      "id": "rentreceipt_record",
+      "kind": "drafting",
+      "status": null,
+      "body": "Receipt\n\nMorgan Lee records receiving 1,800 from Jordan Alex Lee on November 1, 2026, for the rental unit at 123 Main St, Apt 4, Springfield, for the rental period of November 2026.\n\nThis receipt records that this specific payment was made. It does not state the total rent due for that period, whether any other amount remains unpaid, or any party's rights or obligations under the Master Lease or any other agreement."
+    },
+    {
+      "id": "rentreceipt_balance_note",
+      "kind": "drafting",
+      "status": null,
+      "body": "Recorded: $1,800 from Jordan Alex Lee; $0 remaining for November 2026 per the ledger.\n\nAny running total stated above is a plain record of amounts entered for this rental period by the person who filled in this document. It does not state what amount, if any, is legally owed by any person."
+    },
+    {
+      "id": "rentreceipt_signature",
+      "kind": "drafting",
+      "status": null,
+      "body": "Recorded by: _______________________________________________ Date: _______________\n\nThis receipt is a record kept by the person who filled it in. It is not countersigned by, and does not bind, any other party."
+    }
+  ]
+}

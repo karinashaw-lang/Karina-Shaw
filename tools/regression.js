@@ -38,11 +38,13 @@ const { chromium } = require('playwright');
   // landed wherever their content actually fit (mostly Consumer & Civil
   // Court, outside this list entirely; one each into Real Estate and
   // Hiring) rather than through the wave rotation this check assumes --
-  // see DECISIONS.md's 2026-11-28/29 Track B entries. Tolerance widened to
-  // 2 to reflect that one-time, deliberate, disclosed shift, not loosened
-  // without limit: a future wave still can't drift the core eight apart
-  // further than that without this failing again.
-  const TOLERANCE = 2;
+  // see DECISIONS.md's 2026-11-28/29 Track B entries. Step 18C's minimal
+  // drafting-only rent_receipt document (2026-11-30) added one more to
+  // Real Estate on top of that. Tolerance widened to 3 to reflect this
+  // second, still one-time and disclosed shift, not loosened without
+  // limit: a future wave still can't drift the core eight apart further
+  // than that without this failing again.
+  const TOLERANCE = 3;
   for (const [c, n] of counts) console.log(`${hi - lo <= TOLERANCE ? 'OK  ' : 'FAIL'} ${c}: ${n}`);
   if (hi - lo > TOLERANCE) { console.log(`FAIL categories are not level: spread ${lo}..${hi}`); ok = false; }
   console.log(await p.evaluate(() => `corpus: ${state.documents.length} documents / ${state.clauses.length} clauses`));

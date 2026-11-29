@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-20",
+  "generated_at": "2026-11-29",
   "documents": {
     "abandoned_personal_property_disposition_info_sheet": {
       "tier": "C",
@@ -399,6 +399,18 @@
       "blockingB": [],
       "blockingA": [
         "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)"
+      ]
+    },
+    "bill_of_sale": {
+      "tier": "C",
+      "draftingOnly": false,
+      "blockingB": [
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window"
+      ],
+      "blockingA": [
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window",
+        "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)",
+        "no passed per-document accessibility check on record (accessibility.json)"
       ]
     },
     "blacklisting_former_employee_info_sheet": {
@@ -1735,6 +1747,20 @@
         "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)"
       ]
     },
+    "demand_letter": {
+      "tier": "C",
+      "draftingOnly": false,
+      "blockingB": [
+        "incomplete field schema (a field is missing type or whyWeAsk)",
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window"
+      ],
+      "blockingA": [
+        "incomplete field schema (a field is missing type or whyWeAsk)",
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window",
+        "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)",
+        "no passed per-document accessibility check on record (accessibility.json)"
+      ]
+    },
     "density_bonus_law_info_sheet": {
       "tier": "C",
       "draftingOnly": false,
@@ -2720,6 +2746,20 @@
       "blockingB": [],
       "blockingA": [
         "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)"
+      ]
+    },
+    "freelance_service_agreement": {
+      "tier": "C",
+      "draftingOnly": false,
+      "blockingB": [
+        "incomplete field schema (a field is missing type or whyWeAsk)",
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window"
+      ],
+      "blockingA": [
+        "incomplete field schema (a field is missing type or whyWeAsk)",
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window",
+        "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)",
+        "no passed per-document accessibility check on record (accessibility.json)"
       ]
     },
     "freelance_worker_protection_act_agreement": {
@@ -4662,6 +4702,20 @@
         "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)"
       ]
     },
+    "pet_agreement": {
+      "tier": "C",
+      "draftingOnly": false,
+      "blockingB": [
+        "incomplete field schema (a field is missing type or whyWeAsk)",
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window"
+      ],
+      "blockingA": [
+        "incomplete field schema (a field is missing type or whyWeAsk)",
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window",
+        "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)",
+        "no passed per-document accessibility check on record (accessibility.json)"
+      ]
+    },
     "pet_animal_custody_ownership_info_sheet": {
       "tier": "C",
       "draftingOnly": false,
@@ -4939,6 +4993,20 @@
         "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)"
       ]
     },
+    "promissory_note_between_individuals": {
+      "tier": "C",
+      "draftingOnly": false,
+      "blockingB": [
+        "incomplete field schema (a field is missing type or whyWeAsk)",
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window"
+      ],
+      "blockingA": [
+        "incomplete field schema (a field is missing type or whyWeAsk)",
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window",
+        "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)",
+        "no passed per-document accessibility check on record (accessibility.json)"
+      ]
+    },
     "prop19_parent_child_transfer_exclusion_info_sheet": {
       "tier": "C",
       "draftingOnly": false,
@@ -5205,6 +5273,18 @@
         "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)"
       ]
     },
+    "rent_receipt": {
+      "tier": "C",
+      "draftingOnly": true,
+      "blockingB": [
+        "no golden fixture"
+      ],
+      "blockingA": [
+        "no golden fixture",
+        "no authority clause at all -- \"Drafting only (no legal authority claimed)\" can never be Tier A",
+        "no passed per-document accessibility check on record (accessibility.json)"
+      ]
+    },
     "rental_application_screening_fee_info_sheet": {
       "tier": "B",
       "draftingOnly": false,
@@ -5397,6 +5477,18 @@
       "blockingA": [
         "incomplete field schema (a field is missing type or whyWeAsk)",
         "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)"
+      ]
+    },
+    "roommate_agreement": {
+      "tier": "C",
+      "draftingOnly": false,
+      "blockingB": [
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window"
+      ],
+      "blockingA": [
+        "not every authority clause is verified (primary-sourced, not a mirror) and within the staleness window",
+        "not every authority clause is adversarially checked (unchecked, or a finding of any severity not yet fixed)",
+        "no passed per-document accessibility check on record (accessibility.json)"
       ]
     },
     "rule_against_perpetuities_info_sheet": {
@@ -7116,9 +7208,9 @@
     "ALL": {
       "A": 29,
       "B": 322,
-      "C": 390,
-      "total": 741,
-      "draftingOnly": 9
+      "C": 397,
+      "total": 748,
+      "draftingOnly": 10
     },
     "Business Formation": {
       "A": 6,
@@ -7137,8 +7229,8 @@
     "Consumer & Civil Court": {
       "A": 0,
       "B": 0,
-      "C": 2,
-      "total": 2,
+      "C": 6,
+      "total": 6,
       "draftingOnly": 0
     },
     "During employment": {
@@ -7172,16 +7264,16 @@
     "Hiring": {
       "A": 4,
       "B": 44,
-      "C": 45,
-      "total": 93,
+      "C": 46,
+      "total": 94,
       "draftingOnly": 4
     },
     "Real Estate": {
       "A": 3,
       "B": 29,
-      "C": 62,
-      "total": 94,
-      "draftingOnly": 0
+      "C": 64,
+      "total": 96,
+      "draftingOnly": 1
     }
   }
 }

@@ -751,6 +751,11 @@ function renderDashboardScreen() {
   renderUpcomingDeadlines(container);
   renderWhoOwesMeSection(container);
   renderExpiryRadar(container);
+  // MVP_BUILD_PLAN.md Step 18C: self-contained in roommate_hub.js (see
+  // that file's own header for why), one line added here so this
+  // screen's three glue features (18A/18B/18C) each own a clearly
+  // distinct function body rather than colliding inside this one.
+  if (typeof renderRoommateHubSection === 'function') renderRoommateHubSection(container);
 }
 
 document.getElementById('dashboard-link').addEventListener('click', () => {
