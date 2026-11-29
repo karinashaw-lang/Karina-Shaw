@@ -285,5 +285,11 @@
        rather than a separate page. Loaded last since it only reads
        state/accountState set up by the two scripts above it. -->
   <script src="dashboard.js"></script>
+  <!-- Roommate hub (MVP_BUILD_PLAN.md Step 18C): self-contained glue on
+       top of the dashboard screen above -- see roommate_hub.js's own
+       header. Loaded last for the same reason dashboard.js is: it only
+       reads state/accountState/generateShareToken() the scripts above
+       it already set up, and defines no globals they read back. -->
+  <script src="roommate_hub.js"></script>
 </body>
 </html>

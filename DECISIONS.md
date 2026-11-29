@@ -8452,3 +8452,132 @@ rather than silently regenerated here.
 Not attempted this pass, left for Step 15.2 per the plan's own split:
 form-fill (SC-100 byte-perfect stamping) and its golden-parity test
 against the official blank form's field map.
+
+## 2026-11-29 — MVP Step 18C: rent receipt scope call (minimal drafting-only document, not a new research pass)
+
+**Task:** Step 18C.3 requires "the rent receipt is a sourced
+launch-set document following all corpus rules." No rent-receipt
+document existed in `data/documents.json` (searched for "receipt" --
+the only hits are unrelated: a security-deposit itemization clause, a
+screening-fee refund clause, two signature-receipt clause ids inside
+other documents, and an unrelated trust-accounting clause).
+
+**The call:** authored a minimal `rent_receipt` document
+(`data/documents.json`/`data/clauses.json`, category Real Estate) --
+three `kind: "drafting"` clauses (`rentreceipt_record`,
+`rentreceipt_balance_note`, `rentreceipt_signature`), zero `kind:
+"authority"` clauses, zero citations. Not a full researched corpus
+document in the sense every Track B document this session got (a
+primary-source research pass, `status`/`checkedDate`/`citations` on
+each authority clause, a verification note). That full pass would be
+disproportionate here and was explicitly out of scope per this step's
+own instructions ("do NOT author a full new researched corpus document
+as part of this task").
+
+**Why a minimal drafting-only document is still the right-sized
+answer, not a shortcut around the instruction:** a rent receipt makes
+no legal claim to source in the first place -- it is a plain
+acknowledgment that a specific payment was made, and California
+statute prescribes no particular receipt format or required content
+for one. There is nothing here a primary-source citation would be
+*for*. Checked this against an existing simple drafting-only pattern
+before deciding how much research the feature really needed --
+`roommate_signatures` (this session's own `roommate_agreement`
+document) is exactly this shape: `kind: "drafting"`, the minimal
+`{id, title, kind, body, state}` key order, no citations, no gap,
+because a signature block asserts nothing that needs sourcing either.
+`tools/validate_corpus.py` has no rule requiring a document to carry
+at least one authority clause (confirmed by reading it end to end
+before deciding this, not assumed) -- an all-drafting document is a
+normal, already-existing shape in this corpus (746 of 1665 drafting
+clauses already exist on documents that also happen to carry authority
+clauses, but nothing requires that pairing).
+
+**What this unlocks, honestly stated:** Step 18C.3's literal
+requirement is met -- the rent receipt the hub generates IS a real
+launch-set document, filed under the same corpus rules (its own
+`search/lay_terms.json` entry, its own fields with `whyWeAsk`, no
+advisory/enforcement phrasing, correct key order) as every other
+document, discoverable from the picker/search on its own, not a
+hub-only artifact. What it is NOT: a document anyone needed primary
+legal sourcing to write. `tools/tiering.py`'s own output after adding
+it classifies it `draftOnly` (Real Estate: 1 draft-only document,
+matching), which is the tiering system correctly recognizing exactly
+this -- not a workaround, the system working as designed for a
+document with no authority clauses to verify.
+
+**Rendering:** reuses the existing `substitute()`/clause-templating
+pattern `document_engine.mjs`'s own header documents and every other
+document already renders with -- `roommate_hub.js`'s
+`assembleRentReceiptText()` walks `rent_receipt`'s `clauseOrder` against
+the live `state.clauses` and calls the same `substitute()` app.js
+already defines globally. No second rendering engine, no new PDF code;
+the hub feeds it `amount = totalMonthlyRent` split evenly among the
+ledger's named roommates (`roommate_agreement` has no stated
+split-ratio field, so an even split is the one behavior its own fields
+actually support, not a guess -- see
+`supabase/functions/_shared/roommate_ledger.mjs`'s own header) and
+`date = today`, never values a person typed into this specific receipt.
+
+## 2026-11-29 — MVP Step 18C: roommate hub auth model is the existing share flow, not a new one
+
+**Task:** Step 18C.2 — "Roommates join via the existing share flow --
+no account to view balances and mark payments; accounts only for cloud
+sync," and the task's own instruction to read how `share-view`/
+`share-sign` authorize a tokenless visitor and mirror that, not invent
+a new auth model.
+
+**What was mirrored, concretely:** `document_shares`/
+`document_signatures` (Phase 7.5 baseline migration) have RLS enabled
+with ONLY owner-scoped (`auth.uid()`) policies -- no anon-facing policy
+at all -- because the real path in for a signer with no account is
+never a direct table read/write; it's a token checked in code, by
+`share-view`/`share-sign` (`Deno.serve` edge functions running with the
+service-role key, `verify_jwt: false`). `20261201000000_roommate_hub.sql`
+gives all four new tables
+(`roommate_ledgers`/`roommate_ledger_entries`/
+`roommate_ledger_payments`/`roommate_rent_reminder_optins`) the exact
+same shape: owner-scoped RLS for the signed-in agreement owner, no
+anon-facing policy anywhere, and two new edge functions
+(`roommate-ledger-view`, `roommate-ledger-update`) that check a
+`roommate_ledgers.token` against the live project with the
+service-role key, line-for-line modeled on `share-view`/`share-sign`.
+`unsubscribe-rent-reminder` mirrors `unsubscribe-soi-reminder` the same
+way (token-only, one-way opt-out, HTML confirmation page).
+`send-rent-reminders` mirrors `send-soi-reminders`/`send-drift-alerts`'s
+cron-secret-gated shape, reusing the same `RESEND_API_KEY`/
+`RESEND_FROM_ADDRESS`/`OWNER_REPLY_TO_EMAIL`/`OWNER_MAILING_ADDRESS`
+secrets by name, plus its own `ROOMMATE_RENT_REMINDER_CRON_SECRET`.
+
+**The one real design choice this made:** rather than giving the owner
+a second, owner-only ledger UI backed by their own RLS-authorized
+session (which the schema's owner-scoped SELECT policies would
+technically allow), the owner records their own expenses/payments
+through the exact same `roommate.html` page and the exact same
+token-only edge functions a roommate with no account uses. That's not
+a limitation of the schema -- `roommate_ledger_entries`/
+`roommate_ledger_payments`/`roommate_rent_reminder_optins` deliberately
+carry no client insert/update policy at all, owner included (see the
+migration's own comments on each table) -- it's what actually makes
+"join via the existing share flow" true for every write this feature
+has, not just for how a roommate gets in. `dashboard.js`'s own
+`roommate_hub.js` only ever creates the ledger row itself (the one
+write that needs an owner_id, i.e. the one piece that's genuinely
+"cloud sync") and then hands back the same link.
+
+**New migration, not applied:** `supabase/migrations/
+20261201000000_roommate_hub.sql` -- written and reasoned through, not
+run against any project, per this project's standing "never apply a
+migration from this sandbox" discipline (see the 2026-10-14 entry
+above and every reminder-feature migration since).
+
+**Verification:** `python3 tools/validate_corpus.py`,
+`python3 lint/copy_lint.py` (new `roommate_hub.js`/`roommate.html`/
+`roommate.js` added to `SCAN_FILES`, same in-scope reasoning as
+`dashboard.js`'s own addition), `node tools/regression.js`, and a new
+plain-Node unit test (`tests/dashboard/roommate_ledger.js`) against
+`supabase/functions/_shared/roommate_ledger.mjs`'s pure
+`computeSplit()`/`computeBalances()`/`dueReminderThisMonth()` --
+seeded roommates, a split expense, a settle-up payment, and a
+copy-neutrality check on every string the ledger/reminder path
+composes. `tools/tiering.py` re-run to keep `tiers.json` current.

@@ -51800,5 +51800,85 @@
       }
     ],
     "state": "CA"
+  },
+  {
+    "id": "rent_receipt",
+    "title": "Rent Receipt",
+    "description": "A simple, fillable receipt recording that a specific rent payment was made -- who paid, who received it, the amount, the date, the rental unit, and the rental period it covers -- for use between roommates (for example, alongside this corpus's Roommate Agreement) or between a tenant and landlord. This is a plain payment record, not a statement of the total rent due, of whether any other amount remains unpaid, or of any party's rights or obligations under any lease or other agreement.",
+    "categories": [
+      "Real Estate"
+    ],
+    "clauseOrder": [
+      "rentreceipt_record",
+      "rentreceipt_balance_note",
+      "rentreceipt_signature"
+    ],
+    "fields": [
+      {
+        "id": "payerName",
+        "label": "Name of the person who paid",
+        "type": "person-name",
+        "required": true,
+        "placeholder": "Jordan Alex Lee",
+        "example": "Jordan Alex Lee",
+        "whyWeAsk": "This is the name of the person whose payment this receipt records."
+      },
+      {
+        "id": "payeeName",
+        "label": "Name of the person or party who received the payment",
+        "type": "text",
+        "required": true,
+        "placeholder": "Morgan Lee",
+        "example": "Morgan Lee",
+        "whyWeAsk": "This is the name of the person or party who received and is recording this payment."
+      },
+      {
+        "id": "propertyAddress",
+        "label": "Rental unit address",
+        "type": "address",
+        "required": true,
+        "placeholder": "123 Main St, Apt 4, Springfield",
+        "example": "123 Main St, Apt 4, Springfield",
+        "whyWeAsk": "This is the address of the rental unit this payment relates to.",
+        "sharedFieldId": "propertyAddress"
+      },
+      {
+        "id": "paymentAmount",
+        "label": "Amount paid",
+        "type": "money",
+        "required": true,
+        "placeholder": "1,800",
+        "example": "1,800",
+        "whyWeAsk": "This is the dollar amount this specific payment covers."
+      },
+      {
+        "id": "paymentDate",
+        "label": "Date the payment was made",
+        "type": "date",
+        "required": true,
+        "placeholder": "November 1, 2026",
+        "example": "November 1, 2026",
+        "whyWeAsk": "This is the date this payment was made."
+      },
+      {
+        "id": "forPeriod",
+        "label": "Rental period this payment covers",
+        "type": "text",
+        "required": true,
+        "placeholder": "November 2026",
+        "example": "November 2026",
+        "whyWeAsk": "This states which rental period (for example, a given month) this payment is for."
+      },
+      {
+        "id": "remainingBalanceNote",
+        "label": "Running ledger note, if any (optional)",
+        "type": "longtext",
+        "required": false,
+        "placeholder": "Recorded: $1,800 from Jordan Alex Lee; $0 remaining for November 2026 per the ledger.",
+        "example": "Recorded: $1,800 from Jordan Alex Lee; $0 remaining for November 2026 per the ledger.",
+        "whyWeAsk": "This is an optional space to carry over a plain running total from a separate record you keep, such as a shared expense ledger, stated as a fact rather than a legal conclusion."
+      }
+    ],
+    "state": "CA"
   }
 ]

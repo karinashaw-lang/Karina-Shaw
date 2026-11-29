@@ -169120,6 +169120,27 @@
         }
       ],
       "state": "CA"
+    },
+    {
+      "id": "rentreceipt_record",
+      "title": "Payment Record",
+      "kind": "drafting",
+      "body": "Receipt\n\n{{payeeName}} records receiving {{paymentAmount}} from {{payerName}} on {{paymentDate}}, for the rental unit at {{propertyAddress}}, for the rental period of {{forPeriod}}.\n\nThis receipt records that this specific payment was made. It does not state the total rent due for that period, whether any other amount remains unpaid, or any party's rights or obligations under the Master Lease or any other agreement.",
+      "state": "CA"
+    },
+    {
+      "id": "rentreceipt_balance_note",
+      "title": "Running Ledger Note (Optional)",
+      "kind": "drafting",
+      "body": "{{remainingBalanceNote}}\n\nAny running total stated above is a plain record of amounts entered for this rental period by the person who filled in this document. It does not state what amount, if any, is legally owed by any person.",
+      "state": "CA"
+    },
+    {
+      "id": "rentreceipt_signature",
+      "title": "Signature",
+      "kind": "drafting",
+      "body": "Recorded by: _______________________________________________ Date: _______________\n\nThis receipt is a record kept by the person who filled it in. It is not countersigned by, and does not bind, any other party.",
+      "state": "CA"
     }
   ]
 }

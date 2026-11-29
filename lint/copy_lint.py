@@ -72,6 +72,15 @@ SCAN_FILES = [
     # exception. The dashboard screen's markup itself lives in
     # index.html, already in this list.
     'dashboard.js',
+    # Step 18C: roommate_hub.js (the dashboard's opt-in control) and
+    # roommate.html/roommate.js (the standalone, no-account ledger page
+    # a roommate's link opens -- the same kind of page sign.html/sign.js
+    # already are, already in this list) are real user-facing prose in
+    # Groundtruth's own voice, same in-scope reasoning as every file
+    # above. This is also where Step 18C.4's "never characterizes the
+    # legal effect of a payment, balance, or missed rent" constraint is
+    # mechanically checked, not just reasoned about by hand.
+    'roommate_hub.js', 'roommate.html', 'roommate.js',
 ]
 
 
