@@ -105,8 +105,16 @@
         <p class="conditional-notice-title">Optional clauses in this document</p>
         <ul id="output-conditional-list"></ul>
       </div>
-      <p class="lede">Click into any paragraph to edit it. Editing a verified clause flags its badge below — the citation was checked against the original wording, not whatever you change it to.</p>
-      <div id="output-clauses"></div>
+      <p class="lede">Click into any paragraph to edit it. Editing a verified clause flags its badge below — the citation was checked against the original wording, not whatever you change it to. On a wider screen, a clause's "Show source" button opens its source in the panel beside the document; on a phone, open the badge under the clause instead.</p>
+      <div class="output-body">
+        <div class="output-clauses-col">
+          <div id="output-clauses"></div>
+        </div>
+        <aside class="output-sources-col" aria-label="Clause source detail">
+          <h3 class="sources-panel-heading">Source detail</h3>
+          <div id="output-sources-panel" class="sources-panel" aria-live="polite"></div>
+        </aside>
+      </div>
 
       <div class="signature-section" id="signature-section">
         <h3>Signature</h3>

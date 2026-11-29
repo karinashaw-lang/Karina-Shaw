@@ -1,4 +1,8 @@
-const state = { documents: null, document: null, clauses: null, answers: {}, categoryFilter: null, edits: {}, editedClauseIds: new Set(), currentEntryId: null, jurisdictionByDoc: null, sharedFields: null, wizardSteps: [], wizardStepIndex: 0, wizardReviewing: false, tiers: null, verificationLevels: null, tierFilter: null, tierSortEnabled: false, layTerms: null, searchQuery: '', searchResults: null, intakeFlow: null, intakeCategory: null, intakeStep: 0, intakeAnswers: [], pickerVisibleCount: 0, includeSourcesAppendix: false, nextSteps: null };
+const state = { documents: null, document: null, clauses: null, answers: {}, categoryFilter: null, edits: {}, editedClauseIds: new Set(), currentEntryId: null, jurisdictionByDoc: null, sharedFields: null, wizardSteps: [], wizardStepIndex: 0, wizardReviewing: false, tiers: null, verificationLevels: null, tierFilter: null, tierSortEnabled: false, layTerms: null, searchQuery: '', searchResults: null, intakeFlow: null, intakeCategory: null, intakeStep: 0, intakeAnswers: [], pickerVisibleCount: 0, includeSourcesAppendix: false, nextSteps: null,
+  // MVP Step 9: which clause's source is currently shown in the
+  // desktop sources panel (null = nothing selected yet). Reset every
+  // renderOutput() call, same as state.edits/editedClauseIds above.
+  selectedSourceClauseId: null };
 
 // Draft persistence. Local-only, one slot at a time — closing the tab
 // mid-wizard shouldn't lose someone's answers. localStorage can throw
@@ -2843,6 +2847,8 @@ function renderOutput() {
 
   const container = document.getElementById('output-clauses');
   container.innerHTML = '';
+  state.selectedSourceClauseId = null;
+  renderSourcesPanel(null);
   assembled.forEach(clause => {
     const block = document.createElement('div');
     block.className = 'clause';
@@ -2874,7 +2880,26 @@ function renderOutput() {
     block.appendChild(body);
 
     const badge = renderBadge(clause);
-    if (badge) block.appendChild(badge);
+    if (badge) {
+      block.appendChild(badge);
+
+      // MVP Step 9: the desktop trigger for the side sources panel.
+      // CSS shows this only at the side-panel breakpoint and hides the
+      // inline badge above there instead (styles.css), so a reader
+      // never gets the same citation twice -- below that width this
+      // button stays hidden and the inline badge above is the whole
+      // story.
+      const sourceBtn = document.createElement('button');
+      sourceBtn.type = 'button';
+      sourceBtn.className = 'secondary source-select-btn';
+      sourceBtn.textContent = 'Show source';
+      sourceBtn.setAttribute('aria-label', `Show source for ${clause.title}`);
+      sourceBtn.setAttribute('aria-pressed', 'false');
+      sourceBtn.setAttribute('aria-controls', 'output-sources-panel');
+      sourceBtn.dataset.clauseId = clause.id;
+      sourceBtn.addEventListener('click', () => selectSourceClause(clause));
+      block.appendChild(sourceBtn);
+    }
 
     container.appendChild(block);
   });
@@ -2898,6 +2923,12 @@ function markClauseEdited(clause, block) {
   badge.classList.add('edited');
   const label = badge.querySelector('.badge-label');
   if (label) label.textContent = `Edited since ${LEVEL_LABEL[level].toLowerCase()} — check the citation below still fits`;
+
+  // MVP Step 9: if this is the clause currently open in the side
+  // panel, its "edited since ..." state belongs there too, right
+  // away — not just on the inline badge a reader may have already
+  // stopped looking at.
+  if (state.selectedSourceClauseId === clause.id) renderSourcesPanel(clause);
 }
 
 // CA Wedge Plan Step 2.1: the three honest levels, computed offline by
@@ -2948,6 +2979,17 @@ function clauseVerificationNoteText(clause) {
   return `${LEVEL_LABEL[level]} — checked ${clause.checkedDate}`;
 }
 
+// MVP Step 9: sourceClass (primary-official/court-opinion/agency/
+// mirror/secondary — tools/clause_levels.py's own allowlist, Global
+// Rule 4 "a mirror is not primary") is already on every citation and
+// already drives which level a clause gets, but until now it was
+// never shown as a word a reader sees — only ever read by code. This
+// just formats the stored value for display; it never invents or
+// reclassifies one.
+function humanizeSourceClass(sourceClass) {
+  return String(sourceClass || '').replace(/-/g, ' ');
+}
+
 // Builds the sourcing badge for one clause. Returns null for drafting
 // content (no legal claim, nothing to source) or an expandable badge at
 // one of the three levels above (case, date, quote, link, a visible gap
@@ -2981,6 +3023,20 @@ function renderBadge(clause) {
   const detail = document.createElement('div');
   detail.className = 'detail';
 
+  // MVP Step 9.2: an optional, plain-language "why this clause is
+  // here" line, sourced only from the clause's own data — never
+  // written here. data/clauses.json has no such field on any clause
+  // today (checked directly, not assumed), so this is always a no-op
+  // in the current corpus; it exists so a clause that ever gets one
+  // shows it, instead of this view needing a second change later. If
+  // the field is missing, nothing is shown — never invented.
+  if (clause.why) {
+    const why = document.createElement('p');
+    why.className = 'why-line';
+    why.textContent = clause.why;
+    detail.appendChild(why);
+  }
+
   // Every authority clause carries a real citation/quote regardless of
   // level (validate_corpus.py requires one) — show it always, rather
   // than hiding the evidence for a "cited"-level clause the way the old
@@ -3000,6 +3056,18 @@ function renderBadge(clause) {
     link.textContent = `${c.case} — ${c.cite}`;
     srcLine.appendChild(link);
     detail.appendChild(srcLine);
+
+    // MVP Step 9: sourceClass, shown per citation rather than once per
+    // clause — a clause can carry citations of different classes, and
+    // the level badge above already reflects the weakest one that
+    // matters (Global Rule 4), so this line is what tells a reader
+    // which specific citation is which.
+    if (c.sourceClass) {
+      const classLine = document.createElement('p');
+      classLine.className = 'src-line source-class-line';
+      classLine.textContent = `Source type: ${humanizeSourceClass(c.sourceClass)}`;
+      detail.appendChild(classLine);
+    }
   });
 
   if (LEVEL_NOTE[level]) {
@@ -3021,6 +3089,77 @@ function renderBadge(clause) {
 
   el.appendChild(detail);
   return el;
+}
+
+// ---------- MVP Step 9: show-your-work sources panel ----------
+// The free, pre-payment live preview (renderOutput(), reached before
+// any entitlement check -- Global Rule 2) already puts an expandable
+// badge under every clause, which is the "expandable inline layout"
+// phones get (styles.css keeps it visible only below the side-panel
+// breakpoint, since there's no room there for a second column). On a
+// wider screen the same information -- source (case/cite), quote,
+// sourceClass, check date, verification level, and any known gap --
+// moves into a panel beside the document instead, so reading the
+// document and reading its sourcing can happen side by side. Either
+// way this is the same renderBadge()/clauseVerificationNoteText() data
+// and copy as the inline badge; nothing here is a second, divergent
+// description of a clause's sourcing.
+function renderSourcesPanel(clause) {
+  const panel = document.getElementById('output-sources-panel');
+  if (!panel) return;
+  panel.innerHTML = '';
+
+  if (!clause) {
+    const placeholder = document.createElement('p');
+    placeholder.className = 'sources-panel-placeholder';
+    placeholder.textContent = 'Use a clause’s "Show source" button to see its source, quote, and check date here.';
+    panel.appendChild(placeholder);
+    return;
+  }
+
+  const title = document.createElement('p');
+  title.className = 'sources-panel-clause-title';
+  title.textContent = clause.title;
+  panel.appendChild(title);
+
+  const badge = renderBadge(clause);
+  if (!badge) {
+    const note = document.createElement('p');
+    note.className = 'sources-panel-placeholder';
+    note.textContent = 'This is plain drafting language, not a legal-authority claim — there is no citation to show for it.';
+    panel.appendChild(note);
+    return;
+  }
+
+  const level = clauseLevel(clause);
+  const edited = state.editedClauseIds && state.editedClauseIds.has(clause.id);
+  const levelLine = document.createElement('p');
+  levelLine.className = 'sources-panel-level-line level-' + level;
+  levelLine.textContent = edited
+    ? `Edited since ${LEVEL_LABEL[level].toLowerCase()} — check the citation below still fits`
+    : clauseVerificationNoteText(clause);
+  panel.appendChild(levelLine);
+
+  // Reuses the exact detail markup the inline badge builds for this
+  // same clause (citations, sourceClass lines, the level note, the
+  // optional why-line, the gap) -- moved over rather than redrawn, so
+  // the panel can never say something different from the badge.
+  const detail = badge.querySelector('.detail');
+  while (detail.firstChild) panel.appendChild(detail.firstChild);
+}
+
+// Marks one clause's "Show source" button as the active one and fills
+// the panel for it. Clause is the already-assembled object
+// renderOutput() built (rendered body/gap substituted), the same one
+// its own "Show source" button closed over -- no second lookup that
+// could disagree with what the reader is actually looking at.
+function selectSourceClause(clause) {
+  state.selectedSourceClauseId = clause.id;
+  document.querySelectorAll('#output-clauses .source-select-btn').forEach(btn => {
+    btn.setAttribute('aria-pressed', btn.dataset.clauseId === clause.id ? 'true' : 'false');
+  });
+  renderSourcesPanel(clause);
+  safeTrackEvent('sources_panel_selected', { document_id: state.document && state.document.id, clause_id: clause.id });
 }
 
 document.getElementById('wizard-back').addEventListener('click', () => showScreen('screen-picker'));
