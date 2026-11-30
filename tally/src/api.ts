@@ -1,7 +1,8 @@
 import type { AppVM } from '../server/vm';
 import type { LedgerState } from './domain/types';
 
-export type { AppVM, TodayVM, PublicCrewRow } from '../server/vm';
+export type { AppVM, TodayVM, PublicCrewRow, ProfileVM } from '../server/vm';
+import type { ProfileVM } from '../server/vm';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -19,7 +20,7 @@ async function req<T>(path: string, body?: unknown): Promise<T> {
   return json as T;
 }
 
-export interface AdminLedger { ledger: LedgerState; now: string; feed: string; failing: string[]; demo: boolean; graceMin: number }
+export interface AdminLedger { ledger: LedgerState; now: string; feed: string; feedError: { at: string; message: string } | null; failing: string[]; demo: boolean; graceMin: number }
 
 export const api = {
   state: (q: { group?: string; invite?: string }) => {
@@ -28,6 +29,7 @@ export const api = {
     if (q.invite) p.set('invite', q.invite);
     return req<AppVM>(`/api/state${p.size ? `?${p}` : ''}`);
   },
+  profile: (handle: string) => req<ProfileVM>(`/api/profile/${encodeURIComponent(handle)}`),
   authStart: (phone: string) => req<{ phone: string; existing: boolean; devCode?: string }>('/api/auth/start', { phone }),
   authVerify: (b: { phone: string; code: string; name?: string; invite?: string }) => req<AppVM>('/api/auth/verify', b),
   logout: () => req('/api/auth/logout', {}),

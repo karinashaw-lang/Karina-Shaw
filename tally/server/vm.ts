@@ -111,3 +111,26 @@ export function buildVM(
     pushKey: opts.pushKey,
   };
 }
+
+export interface ProfileVM {
+  member: PublicMember;
+  stats: Stats;
+  /** Resolved calls only — nothing from an open window is ever public. */
+  receipts: Receipt[];
+  since: string | null;
+  isYou: boolean;
+}
+
+/** The public record (spec §3.9: public by default). */
+export function buildProfile(s: LedgerState, handle: string, viewerId: string | null, now: Date): ProfileVM | null {
+  const m = s.members.find((x) => x.handle === handle.toLowerCase());
+  if (!m) return null;
+  const receipts = receiptsFor(s, m.id);
+  return {
+    member: pub(m),
+    stats: statsFor(s, m.id, now),
+    receipts,
+    since: receipts.length ? receipts[receipts.length - 1].date : null,
+    isYou: viewerId === m.id,
+  };
+}

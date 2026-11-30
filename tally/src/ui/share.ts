@@ -92,12 +92,19 @@ export async function renderReceipt(r: Receipt, s: CardStats): Promise<Blob> {
   ctx.fillStyle = C.teal;
   ctx.font = disp(34, 500);
   ctx.fillText(`@${s.handle} · Think you can beat me?`, 80, H - 70);
+  ctx.fillStyle = C.mute;
+  ctx.font = mono(24);
+  ctx.textAlign = 'right';
+  ctx.fillText(`${location.host}/#/u/${s.handle}`, W - 80, H - 70);
+  ctx.textAlign = 'left';
 
   return new Promise((res) => cv.toBlob((b) => res(b!), 'image/png'));
 }
 
+export const profileUrl = (handle: string) => `${location.origin}${location.pathname}#/u/${handle}`;
+
 export function receiptText(r: Receipt, s: CardStats) {
-  return `${r.verdict === 'called' ? 'CALLED IT' : 'I ATE IT'} on Tally — "${r.question}" I said ${r.side.toUpperCase()} [CONF ${r.conf}%], reality said ${r.outcome.toUpperCase()}. ${r.delta > 0 ? '+' : '−'}${Math.abs(r.delta)} pts. Record ${s.w}–${s.l}, ${s.streak}-day streak. Think you can beat me?`;
+  return `${r.verdict === 'called' ? 'CALLED IT' : 'I ATE IT'} on Tally — "${r.question}" I said ${r.side.toUpperCase()} [CONF ${r.conf}%], reality said ${r.outcome.toUpperCase()}. ${r.delta > 0 ? '+' : '−'}${Math.abs(r.delta)} pts. Record ${s.w}–${s.l}, ${s.streak}-day streak. Think you can beat me? ${profileUrl(s.handle)}`;
 }
 
 /** Native share sheet with the PNG when available; otherwise download it. */

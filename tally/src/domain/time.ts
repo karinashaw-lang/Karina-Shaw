@@ -60,7 +60,7 @@ export function weekday(date: string): number {
 }
 
 /**
- * NYSE full-day closures. Update yearly from nyse.com/markets/hours-calendars.
+ * NYSE full-day closures, checked against nyse.com/trade/hours-calendars (Nov 2026). Update yearly.
  * Early-close days (1:00 PM) are also excluded: the close would be known
  * before the 3:45 window opens, so there is nothing to call.
  */

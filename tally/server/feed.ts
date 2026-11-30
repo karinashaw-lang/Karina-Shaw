@@ -6,6 +6,8 @@ import { addDays, etDate, etInstant } from '../src/domain/time';
 export interface AsyncFeed {
   name: string;
   fetchBar(ticker: string, date: string): Promise<Bar | null>;
+  /** Throws if the feed can't be used (e.g. bad API key). */
+  check?(): Promise<void>;
 }
 
 export class MockAsyncFeed implements AsyncFeed {
@@ -35,9 +37,18 @@ export class PolygonFeed implements AsyncFeed {
   private async aggs(path: string): Promise<Agg[]> {
     const url = `${this.base}${path}${path.includes('?') ? '&' : '?'}apiKey=${encodeURIComponent(this.apiKey)}`;
     const res = await this.fetchImpl(url, { headers: { accept: 'application/json' } });
-    if (!res.ok) throw new Error(`polygon ${res.status} for ${path}`);
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      const hint = res.status === 401 || res.status === 403 ? ' (check POLYGON_API_KEY)' : res.status === 429 ? ' (rate limited)' : '';
+      throw new Error(`polygon ${res.status}${hint}: ${detail.slice(0, 120)}`);
+    }
     const body = (await res.json()) as { results?: Agg[] };
     return body.results ?? [];
+  }
+
+  async check() {
+    const today = etDate(new Date());
+    await this.aggs(`/v2/aggs/ticker/SPY/range/1/day/${addDays(today, -7)}/${today}?limit=1`);
   }
 
   async fetchBar(ticker: string, date: string): Promise<Bar | null> {

@@ -122,6 +122,15 @@ describe('server', () => {
     expect(beaRow.side).toBeUndefined();
     expect(calView.json.today.split).toBeUndefined();
 
+    // Public profile: no open-window pick, no phone number.
+    const prof = await call('/api/profile/bea');
+    expect(prof.status).toBe(200);
+    expect(prof.json.member.handle).toBe('bea');
+    expect(JSON.stringify(prof.json)).not.toContain('fade the bounce');
+    expect(JSON.stringify(prof.json)).not.toContain('5550000002');
+    expect(prof.json.receipts).toHaveLength(0);
+    expect((await call('/api/profile/nobody')).status).toBe(404);
+
     // Nudge → push to Cal.
     expect((await call('/api/nudge', { cookie: bea, body: { dayId, targetId: beaRow.member.id } })).status).toBe(409);
     const calId = calView.json.me.id;
@@ -152,6 +161,10 @@ describe('server', () => {
     const outcome = s.json.today.day.resolution.outcome;
     expect(s.json.stats.pts).toBe(outcome === 'yes' ? 65 : -65);
     expect(push.sent.filter((p) => /CALLED IT|ATE IT/.test(p.payload.title))).toHaveLength(1); // only Cal subscribed
+    const prof = await call('/api/profile/bea');
+    expect(prof.json.receipts).toHaveLength(1);
+    expect(prof.json.receipts[0].reading).toBe('fade the bounce');
+    expect(prof.json.stats.w + prof.json.stats.l).toBe(1);
 
     const flipped = outcome === 'yes' ? 'no' : 'yes';
     expect((await call('/api/admin/correct', { cookie: admin, body: { dayId, outcome: flipped, evidence: 'NYSE official close', reason: 'bad print' } })).status).toBe(200);
@@ -214,6 +227,11 @@ describe('polygon feed', () => {
     }));
     expect(await f.fetchBar('SPY', '2026-12-01')).toEqual({ ticker: 'SPY', date: '2026-12-01', open: 99.5, close: 102, prevClose: 99 });
     expect(await f.fetchBar('SPY', '2026-12-02')).toBeNull();
+  });
+
+  it('fails the startup check on a bad key', async () => {
+    const f = new PolygonFeed('bad', 'https://x', (async () => new Response('{"error":"Unknown API Key"}', { status: 401 })) as unknown as typeof fetch);
+    await expect(f.check()).rejects.toThrow(/401 \(check POLYGON_API_KEY\)/);
   });
 
   it('reads the 4:00 PM ET minute for crypto', async () => {

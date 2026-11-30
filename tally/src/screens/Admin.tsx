@@ -78,6 +78,14 @@ function AdminBody() {
         <a href="#/" className="meta text-teal">← App</a>
       </header>
 
+      {data.feedError && (
+        <Card className="border-loss/50">
+          <div className="meta text-loss">Market feed error</div>
+          <p className="num mt-1 text-xs">{data.feedError.message}</p>
+          <div className="meta mt-1">{new Date(data.feedError.at).toLocaleString('en-US', { timeZone: 'America/New_York' })} ET</div>
+        </Card>
+      )}
+
       <Metrics />
 
       <Section title={`Resolution queue (${queue.length})`}>

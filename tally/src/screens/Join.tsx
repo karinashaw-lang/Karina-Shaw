@@ -26,7 +26,7 @@ export function Join({ code, go }: { code: string; go: (r: string) => void }) {
           {vm.ladder.slice(0, 5).map((r, i) => (
             <li key={r.memberId} className="flex items-center gap-3 px-4 py-2.5">
               <span className="num w-5 text-sm text-mute">{i + 1}</span>
-              <span className="flex-1">{r.name}</span>
+              <a href={`#/u/${r.handle}`} className="flex-1">{r.name}</a>
               <span className="num text-xs text-mute">{r.w}–{r.l}</span>
               <Pts n={r.pts} className="w-14 text-right text-sm font-bold" />
             </li>

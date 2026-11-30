@@ -20,6 +20,16 @@ if (prod && !cfg.demo) {
   if (!cfg.adminPhones.size) console.warn('[tally] ADMIN_PHONES is empty — nobody can open the admin console');
 }
 
+if (feed.check) {
+  try {
+    await feed.check();
+    console.log(`[tally] market feed ${feed.name}: OK`);
+  } catch (e) {
+    if (prod && !cfg.demo) throw new Error(`Market feed check failed: ${(e as Error).message}`);
+    console.warn(`[tally] market feed check failed: ${(e as Error).message}`);
+  }
+}
+
 const engine = new Engine(db, cfg, feed, await createPush(db), sms);
 await engine.init();
 const app = createApp(engine, { trustProxy: process.env.TRUST_PROXY === '1' });

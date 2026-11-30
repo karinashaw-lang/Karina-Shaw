@@ -9,7 +9,7 @@ import type { Side } from '../src/domain/types';
 import { AuthError, checkOtp, createSession, endSession, normalizePhone, sessionMember, startOtp } from './auth';
 import type { Engine } from './engine';
 import { sendTo } from './push';
-import { buildVM } from './vm';
+import { buildProfile, buildVM } from './vm';
 
 const COOKIE = 'tally_session';
 type Viewer = { id: string; isAdmin: boolean } | null;
@@ -98,13 +98,23 @@ export function createApp(engine: Engine, opts: { trustProxy?: boolean } = {}) {
 
   app.get('/api/health', (c) => c.json({ ok: true, db: engine.db.kind, feed: engine.feed.name, sms: engine.sms.name, demo: cfg.demo }));
   app.get('/api/state', async (c) => c.json(await vm(c)));
+  app.get('/api/profile/:handle', async (c) => {
+    const p = buildProfile(await engine.read(), c.req.param('handle'), c.get('viewer')?.id ?? null, engine.now());
+    if (!p) throw new HttpError(404, 'No one by that handle');
+    return c.json(p);
+  });
 
   // ─── Auth ───────────────────────────────────────────────────────────────
   app.post('/api/auth/start', async (c) => {
     const phone = normalizePhone(str((await body(c)).phone, 'phone', 32));
     if (!otpPerIp(clientIp(c))) throw new HttpError(429, 'Too many codes from this network — try again later');
     const code = await startOtp(engine.db, cfg.otpSecret, phone, new Date());
-    await engine.sms.send(phone, `Your Tally code is ${code}. It expires in 10 minutes.`);
+    try {
+      await engine.sms.send(phone, `Your Tally code is ${code}. It expires in 10 minutes.`);
+    } catch (e) {
+      console.error('[sms]', (e as Error).message);
+      throw new HttpError(502, "Couldn't send the text — check the number and try again");
+    }
     const existing = (await engine.db.query('select 1 from members where phone = $1', [phone])).rows.length > 0;
     // Without a real SMS provider (dev/demo), hand the code back so the flow is testable.
     return c.json({ phone, existing, ...(engine.sms.real ? {} : { devCode: code }) });
@@ -242,7 +252,7 @@ export function createApp(engine: Engine, opts: { trustProxy?: boolean } = {}) {
   // ─── Admin console ──────────────────────────────────────────────────────
   app.get('/api/admin/ledger', async (c) => {
     admin(c);
-    return c.json({ ledger: await engine.read(), now: engine.now().toISOString(), feed: engine.feed.name, failing: [...engine.failing], demo: cfg.demo, graceMin: cfg.graceMs / 60_000 });
+    return c.json({ ledger: await engine.read(), now: engine.now().toISOString(), feed: engine.feed.name, feedError: engine.feedError, failing: [...engine.failing], demo: cfg.demo, graceMin: cfg.graceMs / 60_000 });
   });
 
   const adminOp = (path: string, fn: (b: Record<string, unknown>, actor: string) => (s: Parameters<Parameters<Engine['mutate']>[0]>[0], now: Date) => ReturnType<typeof L.setQuestion>) =>

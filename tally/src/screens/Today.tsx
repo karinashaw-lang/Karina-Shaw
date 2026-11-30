@@ -317,7 +317,7 @@ function CrewItem({ c, v }: { c: CrewRow; v: DayView }) {
       <div className="num flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line bg-panel2 text-xs font-bold text-mute">{initials}</div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <div className="truncate font-medium">{c.member.name} <span className="meta normal-case">@{c.member.handle}</span></div>
+          <a href={`#/u/${c.member.handle}`} className="truncate font-medium">{c.member.name} <span className="meta normal-case">@{c.member.handle}</span></a>
           {c.status === 'pending' ? (
             v.phase === 'open' && vm.me ? (
               <button

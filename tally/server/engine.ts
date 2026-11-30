@@ -38,6 +38,8 @@ export class Engine {
   private cache?: { state: LedgerState; at: number };
   private offsetMs = 0;
   failing = new Set<string>(); // demo: tickers the feed refuses
+  /** Most recent feed error, shown in the admin console. */
+  feedError: { at: string; message: string } | null = null;
 
   constructor(
     public db: Db,
@@ -147,7 +149,10 @@ export class Engine {
         try {
           bars.set(`${t}|${d.date}`, await this.feed.fetchBar(t, d.date));
         } catch (e) {
-          console.warn(`[feed] ${t} ${d.date}: ${(e as Error).message}`);
+          const message = `${t} ${d.date}: ${(e as Error).message}`;
+          // Log once per distinct error, not every tick.
+          if (this.feedError?.message !== message) console.warn(`[feed] ${message}`);
+          this.feedError = { at: new Date().toISOString(), message };
         }
       }
     }
