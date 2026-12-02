@@ -36,8 +36,13 @@ async function migrate(db: Db) {
 async function pgDb(url: string): Promise<Db> {
   const pg = await import('pg');
   const Pool = pg.default?.Pool ?? pg.Pool;
-  const ssl = /sslmode=require/.test(url) || process.env.PGSSL === '1' ? { rejectUnauthorized: false } : undefined;
-  const pool = new Pool({ connectionString: url, ssl, max: 10 });
+  // Managed Postgres (Supabase, Neon, RDS…) needs TLS. pg lets `sslmode` in the URL override
+  // the ssl option, so strip it and pass ssl explicitly.
+  const parsed = new URL(url);
+  const wantSsl = /^(require|verify-ca|verify-full|prefer)$/.test(parsed.searchParams.get('sslmode') ?? '') || process.env.PGSSL === '1';
+  parsed.searchParams.delete('sslmode');
+  const ssl = wantSsl ? { rejectUnauthorized: process.env.PGSSL_VERIFY === '1' } : undefined;
+  const pool = new Pool({ connectionString: parsed.toString(), ssl, max: Number(process.env.PG_POOL_MAX ?? 5) });
   return {
     kind: 'postgres',
     query: (sql, params) => pool.query(sql, params as unknown[]) as never,
